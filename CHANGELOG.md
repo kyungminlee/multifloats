@@ -6,6 +6,39 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Dates are ISO-8601 UTC.
 
+## [0.11.0] — 2026-07-24
+
+Documentation delivery and packaging only — no changes to numeric behavior,
+the ABI, the public headers, or the compiled contents of the shipped
+libraries.
+
+### Added
+
+- **Markdown user guide in every install tree.** `cmake --install` now places
+  README, LICENSE, CHANGELOG, and `doc/user/*.md` under
+  `share/doc/multifloats/`, so every release tarball carries the guide.
+- **Developer guide on the published site.** The rendered site gains the
+  developer documentation and a real root landing page (`doc/index.md`)
+  replacing the previous redirect stub.
+
+### Changed
+
+- Documentation toolchain converged on the scheme shared with eplinalg and
+  epblas-parallel: `doc/build.sh` is the canonical build entry (substituting
+  `@PROJECT_VERSION@` from the `VERSION` file into `conf.py.in` /
+  `Doxyfile.in`), with a shared Sphinx configuration shape (furo, MyST,
+  copybutton, design, breathe).
+- Developer document filenames normalized to lowercase-kebab:
+  `boost-comparison.md`, `boost-op-matrix.md`, `math-gaps.md`,
+  `naming-suggestion.md`, `triple-double.md`.
+
+### Removed
+
+- The `multifloats-vX.Y.Z-docs-html.tar.gz` release asset, the HTML manual
+  inside the combined bundles, and the `build-docs` release job — GitHub
+  Pages (https://kyungminlee.github.io/multifloats/) is now the sole channel
+  for rendered HTML. `doc/Makefile` and the `_extra` root redirect are gone.
+
 ## [0.10.3] — 2026-07-20
 
 Packaging and documentation delivery only — no changes to numeric behavior,
