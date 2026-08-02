@@ -45,10 +45,39 @@ find_package(multifloatsf REQUIRED)  # Fortran
 target_link_libraries(app PRIVATE multifloats::multifloats)
 ```
 
+### Enabled languages
+
+Enable only the languages your own sources are written in. A project that
+uses nothing but the C ABI needs `project(app LANGUAGES C)`, and one that uses
+nothing but the Fortran module needs `project(app LANGUAGES Fortran)` — you do
+not have to enable `CXX` to consume a package whose implementation happens to
+be C++.
+
+`multifloats::multifloats` carries libm and the C++ runtime the archive was
+built against in its link interface, so a C or Fortran program links cleanly
+through its own compiler driver with no extra `-lm` / `-lstdc++`. Both
+single-language shapes are pinned by
+[`test/integration/consumer-c`](https://github.com/kyungminlee/multifloats/tree/main/test/integration/consumer-c)
+and
+[`consumer-fortran`](https://github.com/kyungminlee/multifloats/tree/main/test/integration/consumer-fortran).
+
+One thing does follow from the toolchain: an LTO install ships a
+compiler-tagged archive, and `find_package` matches that tag against whichever
+of `CXX` / `C` / `Fortran` your project enables. Build the consumer with the
+same toolchain version that built the library, or install the portable non-LTO
+build (`-DMULTIFLOATS_USE_LTO=OFF`) as a fallback.
+
 For a direct compile, link the archive by name:
 
 ```sh
 c++ -std=c++17 main.cc -lmultifloats
+```
+
+From C or Fortran, add the same two dependencies by hand — the CMake package
+does it for you, a raw command line cannot:
+
+```sh
+cc main.c -lmultifloats -lstdc++ -lm
 ```
 
 Next: [Usage](usage.md) walks through a first program in each language.

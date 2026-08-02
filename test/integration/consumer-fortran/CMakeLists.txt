@@ -11,13 +11,18 @@
 # operator. Output lines are compared verbatim by the driver script.
 
 cmake_minimum_required(VERSION 3.18)
-# Enable C and CXX alongside Fortran: the Fortran module's bind(c)
-# interfaces link against libmultifloats (a C++-compiled library with a
-# tagged-archive name under LTO), and multifloatsConfig.cmake selects the
-# right archive by probing CMAKE_CXX_COMPILER_ID / _VERSION. With only
-# Fortran enabled, the C library's selector sees an empty CXX tag and
-# fails to match any installed build.
-project(multifloats_fortran_consumer LANGUAGES CXX Fortran)
+# Fortran and nothing else — the shape multifloatsfConfig.cmake's own usage
+# block advertises (`enable_language(Fortran)` then `find_package`). Keep it
+# single-language: the Fortran module's bind(c) interfaces link against
+# libmultifloats, a C++-compiled archive whose Config selects a
+# compiler-tagged variant, and that selector used to key on
+# CMAKE_CXX_COMPILER_ID alone. With only Fortran enabled it saw an empty tag
+# and failed to match any installed build, so this project had to enable CXX
+# to work around it. It no longer does — the selector falls back to the C and
+# then Fortran compiler identity — and enabling CXX here again would silently
+# stop testing that. The C-only half of the same defect is covered by the
+# sibling project in test/integration/consumer-c.
+project(multifloats_fortran_consumer LANGUAGES Fortran)
 
 find_package(multifloatsf REQUIRED)
 

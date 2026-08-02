@@ -9,9 +9,11 @@
 #   cmake --build build/example
 #   ./build/example/pi_cxx ; ./build/example/pi_f
 #
-# CXX is enabled even for the Fortran example because
-# multifloats::fortran_module links libmultifloats (a C++-compiled archive)
-# and its Config selector probes the CXX compiler tag.
+# Both languages are enabled because this project has both a .cpp and a .f90
+# program. Neither find_package() requires it: a consumer that uses only the
+# Fortran module needs only `LANGUAGES Fortran`, and one that uses only the C
+# ABI needs only `LANGUAGES C` — see test/integration/consumer-{c,fortran},
+# which pin those single-language shapes.
 cmake_minimum_required(VERSION 3.18)
 project(multifloats_examples LANGUAGES CXX Fortran)
 

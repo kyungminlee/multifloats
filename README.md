@@ -311,7 +311,7 @@ print *, y                         ! defined I/O: ~32 digits
 ### C (via the C ABI)
 
 ```c
-#include <multifloats/float64x2.h>  /* linked with -lmultifloats */
+#include <multifloats/float64x2.h>  /* -lmultifloats -lstdc++ -lm */
 float64x2 x = {1.0, 0.0};
 float64x2 pi4 = atandd(x);          /* pi/4 as a DD */
 float64x2 pi = muldd((float64x2){4.0, 0.0}, pi4);

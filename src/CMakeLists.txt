@@ -132,6 +132,38 @@ set_target_properties(multifloats PROPERTIES
     VERSION   ${MULTIFLOATS_ABI_VERSION}.0.0
     SOVERSION ${MULTIFLOATS_ABI_VERSION})
 
+# Public link interface: libm and the C++ runtime. The compiled objects
+# genuinely need both — multifloats_math.cc calls fma/sqrt/ilogb/hypot, and
+# multifloats_io.cc uses std::ostream / static-local guards — so they belong
+# in the *exported* interface no matter who links.
+#
+# In-tree builds and CXX-enabled consumers never noticed them missing, because
+# the C++ (or Fortran) linker driver adds both implicitly. A
+# `project(... LANGUAGES C)` consumer of the C ABI — an advertised shape, see
+# "C (via the C ABI)" in doc/user/usage.md — links with the C driver, which
+# adds neither, and fails on `undefined reference to fma / sqrt / ilogb /
+# hypot` and then on `std::ostream::write` / `__cxa_guard_acquire`. That is a
+# defect in the package, not in the consumer: it is unfixable from the
+# consumer side without them knowing which C++ runtime this archive was built
+# against.
+#
+# The runtime is read out of CMAKE_CXX_IMPLICIT_LINK_LIBRARIES rather than
+# hard-coded to `stdc++`, so a libc++ toolchain exports `c++` (+ `c++abi`).
+# Naming the *producer's* runtime is right even for a consumer whose own C++
+# compiler uses the other one — these objects were compiled against this one.
+set(_mf_cxx_runtime "")
+foreach(_mf_lib IN LISTS CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+    if(_mf_lib MATCHES "^(stdc\\+\\+|c\\+\\+|c\\+\\+abi|supc\\+\\+)$")
+        list(APPEND _mf_cxx_runtime "${_mf_lib}")
+    endif()
+endforeach()
+unset(_mf_lib)
+target_link_libraries(multifloats PUBLIC ${_mf_cxx_runtime})
+if(UNIX)
+    # Windows CRTs fold libm into the C library and have no `m` to link.
+    target_link_libraries(multifloats PUBLIC m)
+endif()
+
 # Namespace hygiene is enforced NON-destructively: the `check_exported_symbols`
 # ctest (see the top-level CMakeLists.txt) asserts that the archive's only
 # strong-global (T) symbols are the declared C ABI, the multifloats:: /
@@ -201,25 +233,53 @@ endif()
 # consumer would derive a different name than the installed archive
 # carries and find_package would silently miss the build.
 set(_MF_CXX_DETECT_CODE [[
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    string(REGEX MATCH "^([0-9]+)" _mf_cxx_ver "${CMAKE_CXX_COMPILER_VERSION}")
+# Which language's compiler identity keys the tag. CXX first — it is the
+# language that produced the archive, so it is the exact match — then C, then
+# Fortran. The fallback matters because a consumer of the `extern "C"` C ABI
+# has no reason to enable CXX at all: `project(app LANGUAGES C)` leaves
+# CMAKE_CXX_COMPILER_ID empty, which previously collapsed the tag to a bare
+# "-" that matched no installed build, so find_package failed outright and
+# blamed the install ("no build matching compiler '-'"). find_package(
+# multifloatsf) inherited the same failure through its find_dependency.
+#
+# Falling back is sound because the tag tracks the toolchain's LTO bytecode
+# format, which is a property of the compiler *version*, not of the language
+# front end: gcc-15, g++-15 and gfortran-15 all emit GCC 15 GIMPLE, and
+# clang/flang of one LLVM major all emit that major's bitcode. A tag that
+# still fails to match simply falls through to the portable non-LTO archive.
+set(_mf_cxx_id "")
+set(_mf_cxx_version "")
+foreach(_mf_cxx_lang CXX C Fortran)
+    if(CMAKE_${_mf_cxx_lang}_COMPILER_LOADED)
+        set(_mf_cxx_id      "${CMAKE_${_mf_cxx_lang}_COMPILER_ID}")
+        set(_mf_cxx_version "${CMAKE_${_mf_cxx_lang}_COMPILER_VERSION}")
+        break()
+    endif()
+endforeach()
+unset(_mf_cxx_lang)
+
+if(_mf_cxx_id STREQUAL "GNU")
+    string(REGEX MATCH "^([0-9]+)" _mf_cxx_ver "${_mf_cxx_version}")
     set(_mf_cxx_tag "gcc-${_mf_cxx_ver}")
-elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    string(REGEX MATCH "^([0-9]+)" _mf_cxx_ver "${CMAKE_CXX_COMPILER_VERSION}")
+elseif(_mf_cxx_id STREQUAL "Clang" OR _mf_cxx_id STREQUAL "LLVMFlang")
+    # LLVMFlang shares clang's LLVM major and therefore its bitcode format.
+    string(REGEX MATCH "^([0-9]+)" _mf_cxx_ver "${_mf_cxx_version}")
     set(_mf_cxx_tag "clang-${_mf_cxx_ver}")
-elseif(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+elseif(_mf_cxx_id STREQUAL "AppleClang")
     # Apple Clang's version numbers are independent of upstream LLVM
     # Clang's, so tag them distinctly. (Apple Clang 16 ≠ LLVM Clang 16.)
-    string(REGEX MATCH "^([0-9]+)" _mf_cxx_ver "${CMAKE_CXX_COMPILER_VERSION}")
+    string(REGEX MATCH "^([0-9]+)" _mf_cxx_ver "${_mf_cxx_version}")
     set(_mf_cxx_tag "appleclang-${_mf_cxx_ver}")
-elseif(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
-    string(REGEX MATCH "^([0-9]+\\.[0-9]+)" _mf_cxx_ver "${CMAKE_CXX_COMPILER_VERSION}")
+elseif(_mf_cxx_id STREQUAL "IntelLLVM")
+    string(REGEX MATCH "^([0-9]+\\.[0-9]+)" _mf_cxx_ver "${_mf_cxx_version}")
     set(_mf_cxx_tag "intel-${_mf_cxx_ver}")
 else()
-    string(TOLOWER "${CMAKE_CXX_COMPILER_ID}" _mf_cxx_id)
-    set(_mf_cxx_tag "${_mf_cxx_id}-${CMAKE_CXX_COMPILER_VERSION}")
-    unset(_mf_cxx_id)
+    string(TOLOWER "${_mf_cxx_id}" _mf_cxx_id_lower)
+    set(_mf_cxx_tag "${_mf_cxx_id_lower}-${_mf_cxx_version}")
+    unset(_mf_cxx_id_lower)
 endif()
+unset(_mf_cxx_id)
+unset(_mf_cxx_version)
 unset(_mf_cxx_ver)
 ]])
 
