@@ -25,12 +25,16 @@ echo "==> Installing from $MAIN_BUILD into $STAGE"
 cmake --install "$MAIN_BUILD" --prefix "$STAGE"
 
 echo "==> Configuring consumer project"
-# Reuse the same compilers the main build selected. The installed C
+# Reuse the same Fortran compiler the main build selected. The installed C
 # library is tagged by compiler (LTO-tagged archive) so the consumer must
 # use a matching toolchain or we'd need a non-LTO portable variant
-# (-DMULTIFLOATS_USE_LTO=OFF at main build time). CMAKE_CXX_COMPILER is
-# not exposed in CMakeCache.txt — pull it from the per-version
-# CMakeFiles/<ver>/CMake<Lang>Compiler.cmake instead.
+# (-DMULTIFLOATS_USE_LTO=OFF at main build time); the tag is keyed to the
+# toolchain version, which gfortran-N and g++-N of one installation share.
+# Deliberately no -DCMAKE_CXX_COMPILER: the consumer project is
+# `LANGUAGES Fortran` and passing one would both warn about an unused
+# variable and obscure whether the Fortran-only path really works.
+# The compiler path is not exposed in CMakeCache.txt — pull it from the
+# per-version CMakeFiles/<ver>/CMake<Lang>Compiler.cmake instead.
 get_compiler() {
     local lang="$1"
     local files
@@ -39,15 +43,12 @@ get_compiler() {
     # Lines look like: set(CMAKE_CXX_COMPILER "/path/to/compiler")
     sed -n "s|^set(CMAKE_${lang}_COMPILER \"\\(.*\\)\")$|\\1|p" "${files[0]}" | head -n1
 }
-MAIN_CXX="$(get_compiler CXX)"
 MAIN_FC="$(get_compiler Fortran)"
-echo "    using CXX=$MAIN_CXX"
 echo "    using FC =$MAIN_FC"
 
 cmake -S "$REPO/test/integration/consumer-fortran" -B "$CONSUMER_BUILD" \
     -DCMAKE_PREFIX_PATH="$STAGE" \
     -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_CXX_COMPILER="$MAIN_CXX" \
     -DCMAKE_Fortran_COMPILER="$MAIN_FC" \
     -Wno-dev
 

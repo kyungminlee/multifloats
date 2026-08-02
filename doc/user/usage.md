@@ -29,7 +29,7 @@ argument-dependent lookup on `float64x2`. See the [API reference](api/index.md).
 ## C (via the C ABI)
 
 ```c
-#include <multifloats/float64x2.h>   /* -lmultifloats */
+#include <multifloats/float64x2.h>   /* -lmultifloats -lstdc++ -lm */
 #include <stdio.h>
 
 int main(void) {
@@ -42,6 +42,12 @@ int main(void) {
 
 The C functions follow the libc / libquadmath naming convention: a type
 suffix on the name (`sindd`, `logdd`, `cexpdd`) mirroring `sinf` / `sinq`.
+
+A C consumer needs no C++ compiler: `project(app LANGUAGES C)` plus
+`find_package(multifloats)` is enough, and the exported target brings libm and
+the C++ runtime the archive was built against along with it. Only a raw
+command line has to name them — see
+[Enabled languages](installation.md#enabled-languages).
 
 ## Fortran
 

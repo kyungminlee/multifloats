@@ -6,6 +6,52 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Dates are ISO-8601 UTC.
 
+## [Unreleased]
+
+Packaging only — no changes to numeric behavior, the ABI, or the public
+headers.
+
+### Fixed
+
+- **The installed package is now consumable from C.** `find_package(multifloats)`
+  failed outright in a `project(app LANGUAGES C)` project: the Config's
+  archive selector keyed its compiler tag on `CMAKE_CXX_COMPILER_ID`, which is
+  empty when `CXX` was never enabled, so the tag collapsed to `-`, matched no
+  installed build, and the error blamed the install tree rather than the
+  consumer's language list. The selector now falls back to the `C` and then
+  the `Fortran` compiler identity — sound because the tag tracks the
+  toolchain's LTO bytecode format, a property of the compiler version rather
+  than of the language front end.
+- **`find_package(multifloatsf)` in a Fortran-only project.** It inherited the
+  same failure through its `find_dependency(multifloats)`, which is why
+  `test/integration/consumer-fortran` had to enable `CXX` to work around it.
+  Both single-language shapes now work as documented, with no `CXX` anywhere
+  in the consumer.
+- **libm and the C++ runtime are now in the exported link interface.**
+  `multifloats::multifloats` named neither, though the compiled objects call
+  `fma` / `sqrt` / `ilogb` / `hypot` and use `std::ostream` / static-local
+  guards. C++ and Fortran consumers never noticed — their linker driver adds
+  both implicitly — but a C consumer failed with `undefined reference to fma`
+  and then `std::ostream::write`, and could not fix it without knowing which
+  C++ runtime the archive had been built against. The runtime is read from
+  `CMAKE_CXX_IMPLICIT_LINK_LIBRARIES`, so a libc++ toolchain exports `c++`
+  rather than `stdc++`.
+
+### Added
+
+- **`consumer_c_smoke` ctest** (`scripts/check_consumer_c.sh` +
+  `test/integration/consumer-c/`) — installs to a scratch prefix and builds a
+  `LANGUAGES C` consumer against it, exercising the plain C ABI, the
+  libm-dependent `sqrtdd`, and `to_charsdd` (whose TU needs the C++ runtime).
+  It is a separate project from `consumer-fortran` on purpose: the entire
+  content of each test is its language list, and a project enabling both would
+  catch neither defect, since each is about a language being *absent*.
+
+### Changed
+
+- `test/integration/consumer-fortran` is now `LANGUAGES Fortran`, dropping the
+  `CXX` it only ever enabled to dodge the selector defect above.
+
 ## [0.11.0] — 2026-07-24
 
 Documentation delivery and packaging only — no changes to numeric behavior,

@@ -324,6 +324,16 @@ if(BUILD_TESTING)
         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_consumer_fortran.sh
                 ${CMAKE_CURRENT_BINARY_DIR})
 
+    # Consumer smoke for the C ABI, from a `project(... LANGUAGES C)` project.
+    # Separate from consumer_fortran_smoke on purpose: the whole content of
+    # each test is its language list, and the defects these guard are all
+    # about a language being *absent* from the consumer (see the header
+    # comment in test/integration/consumer-c/CMakeLists.txt). A single
+    # project enabling both languages would catch neither.
+    add_test(NAME consumer_c_smoke
+        COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_consumer_c.sh
+                ${CMAKE_CURRENT_BINARY_DIR})
+
     # Namespace hygiene: the installed archive must export ONLY the declared
     # public API as strong-global symbols. Non-destructive audit (replaces the
     # old localize_symbols.sh strip) — fails the build naming any TU-internal
