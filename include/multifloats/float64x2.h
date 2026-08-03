@@ -1340,56 +1340,67 @@ inline constexpr float64x2 _negzero_dd() {
   return r;
 }
 
-/// @brief Maximum, propagating NaN and treating +0 as greater than -0 (C23).
-inline constexpr float64x2 fmaximum(float64x2 const &a, float64x2 const &b) {
-  if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
+// Ordering core for the eight entry points below, with both operands
+// already known non-NaN. Holds the ±0 pinning in one place: max(±0) is -0
+// only when both are -0, min(±0) is -0 when either is.
+inline constexpr float64x2 _max_ordered(float64x2 const &a,
+                                        float64x2 const &b) {
   if (a.limbs[0] == 0.0 && b.limbs[0] == 0.0) {
     return (std::signbit(a.limbs[0]) && std::signbit(b.limbs[0]))
                ? _negzero_dd()
                : float64x2();
   }
   return (a < b) ? b : a;
+}
+
+inline constexpr float64x2 _min_ordered(float64x2 const &a,
+                                        float64x2 const &b) {
+  if (a.limbs[0] == 0.0 && b.limbs[0] == 0.0) {
+    return (std::signbit(a.limbs[0]) || std::signbit(b.limbs[0]))
+               ? _negzero_dd()
+               : float64x2();
+  }
+  return (a < b) ? a : b;
+}
+
+// NaN-as-missing-data prologue shared by the four *_num variants: one NaN
+// yields the other operand, two yield NaN. Returns true when `out` holds
+// the answer and the caller should stop.
+inline constexpr bool _nan_num_short(float64x2 const &a, float64x2 const &b,
+                                     float64x2 &out) {
+  bool an = std::isnan(a.limbs[0]), bn = std::isnan(b.limbs[0]);
+  if (an && bn) { out = _nan_dd(); return true; }
+  if (an) { out = b; return true; }
+  if (bn) { out = a; return true; }
+  return false;
+}
+
+/// @brief Maximum, propagating NaN and treating +0 as greater than -0 (C23).
+inline constexpr float64x2 fmaximum(float64x2 const &a, float64x2 const &b) {
+  if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
+  return _max_ordered(a, b);
 }
 
 /// @brief Minimum, propagating NaN and treating -0 as less than +0 (C23).
 inline constexpr float64x2 fminimum(float64x2 const &a, float64x2 const &b) {
   if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
-  if (a.limbs[0] == 0.0 && b.limbs[0] == 0.0) {
-    return (std::signbit(a.limbs[0]) || std::signbit(b.limbs[0]))
-               ? _negzero_dd()
-               : float64x2();
-  }
-  return (a < b) ? a : b;
+  return _min_ordered(a, b);
 }
 
 /// @brief Maximum, ignoring NaN and treating +0 as greater than -0 (C23).
 inline constexpr float64x2 fmaximum_num(float64x2 const &a,
                                          float64x2 const &b) {
-  bool an = std::isnan(a.limbs[0]), bn = std::isnan(b.limbs[0]);
-  if (an && bn) return _nan_dd();
-  if (an) return b;
-  if (bn) return a;
-  if (a.limbs[0] == 0.0 && b.limbs[0] == 0.0) {
-    return (std::signbit(a.limbs[0]) && std::signbit(b.limbs[0]))
-               ? _negzero_dd()
-               : float64x2();
-  }
-  return (a < b) ? b : a;
+  float64x2 r;
+  if (_nan_num_short(a, b, r)) return r;
+  return _max_ordered(a, b);
 }
 
 /// @brief Minimum, ignoring NaN and treating -0 as less than +0 (C23).
 inline constexpr float64x2 fminimum_num(float64x2 const &a,
                                          float64x2 const &b) {
-  bool an = std::isnan(a.limbs[0]), bn = std::isnan(b.limbs[0]);
-  if (an && bn) return _nan_dd();
-  if (an) return b;
-  if (bn) return a;
-  if (a.limbs[0] == 0.0 && b.limbs[0] == 0.0) {
-    return (std::signbit(a.limbs[0]) || std::signbit(b.limbs[0]))
-               ? _negzero_dd()
-               : float64x2();
-  }
-  return (a < b) ? a : b;
+  float64x2 r;
+  if (_nan_num_short(a, b, r)) return r;
+  return _min_ordered(a, b);
 }
 
 // C23 by-magnitude variants: pick by |a| vs |b|; on equal magnitude
@@ -1399,50 +1410,50 @@ inline constexpr float64x2 fminimum_num(float64x2 const &a,
 // limbs flip the magnitude ordering (e.g. a = (-x, +eps), b = (+x, -eps)
 // → |a| > |b| but |a.hi| == |b.hi|).
 
+inline constexpr float64x2 _max_mag_ordered(float64x2 const &a,
+                                            float64x2 const &b) {
+  float64x2 aa = fabs(a), bb = fabs(b);
+  if (aa > bb) return a;
+  if (aa < bb) return b;
+  return _max_ordered(a, b);
+}
+
+inline constexpr float64x2 _min_mag_ordered(float64x2 const &a,
+                                            float64x2 const &b) {
+  float64x2 aa = fabs(a), bb = fabs(b);
+  if (aa < bb) return a;
+  if (aa > bb) return b;
+  return _min_ordered(a, b);
+}
+
 /// @brief Value with the larger magnitude (C23 `fmaximum_mag`).
 inline constexpr float64x2 fmaximum_mag(float64x2 const &a,
                                          float64x2 const &b) {
   if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
-  float64x2 aa = fabs(a), bb = fabs(b);
-  if (aa > bb) return a;
-  if (aa < bb) return b;
-  return fmaximum(a, b);
+  return _max_mag_ordered(a, b);
 }
 
 /// @brief Value with the smaller magnitude (C23 `fminimum_mag`).
 inline constexpr float64x2 fminimum_mag(float64x2 const &a,
                                          float64x2 const &b) {
   if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
-  float64x2 aa = fabs(a), bb = fabs(b);
-  if (aa < bb) return a;
-  if (aa > bb) return b;
-  return fminimum(a, b);
+  return _min_mag_ordered(a, b);
 }
 
 /// @brief Larger-magnitude value, ignoring NaN (C23).
 inline constexpr float64x2 fmaximum_mag_num(float64x2 const &a,
                                              float64x2 const &b) {
-  bool an = std::isnan(a.limbs[0]), bn = std::isnan(b.limbs[0]);
-  if (an && bn) return _nan_dd();
-  if (an) return b;
-  if (bn) return a;
-  float64x2 aa = fabs(a), bb = fabs(b);
-  if (aa > bb) return a;
-  if (aa < bb) return b;
-  return fmaximum(a, b);
+  float64x2 r;
+  if (_nan_num_short(a, b, r)) return r;
+  return _max_mag_ordered(a, b);
 }
 
 /// @brief Smaller-magnitude value, ignoring NaN (C23).
 inline constexpr float64x2 fminimum_mag_num(float64x2 const &a,
                                              float64x2 const &b) {
-  bool an = std::isnan(a.limbs[0]), bn = std::isnan(b.limbs[0]);
-  if (an && bn) return _nan_dd();
-  if (an) return b;
-  if (bn) return a;
-  float64x2 aa = fabs(a), bb = fabs(b);
-  if (aa < bb) return a;
-  if (aa > bb) return b;
-  return fminimum(a, b);
+  float64x2 r;
+  if (_nan_num_short(a, b, r)) return r;
+  return _min_mag_ordered(a, b);
 }
 
 
