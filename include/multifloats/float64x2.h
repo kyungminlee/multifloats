@@ -2177,24 +2177,11 @@ inline constexpr float64x2 lerp(float64x2 const &a, float64x2 const &b,
 // and by the header-only helpers (sqrt, trunc, etc.).
 // =============================================================================
 
-// Forward declaration so detail kernels below can use multifloats::sqrt via ADL.
-/// @brief Square root.
-inline constexpr float64x2 sqrt(float64x2 const &x);
-
-namespace detail {
-
-// Polynomial and conversion constants needed by the DD kernels are provided
-// through dd_constants.hh which is included only in the .cc file. The
-// erf/erfc rational-approximation constants also live in the .cc file.
-//
-// horner / neval / deval (DD polynomial evaluators) used to live here as
-// inline definitions but have been moved to src/float64x2/poly.inc,
-// which is pulled into namespace multifloats::detail inside
-// multifloats_math.cc. Every call site lives in that TU, so inlining
-// decisions are unchanged; the public header no longer carries ~250 lines
-// of Estrin switch bodies.
-
-} // namespace detail
+// Nothing of multifloats::detail is declared in this header: the DD kernels'
+// polynomial and conversion constants come from dd_constants.hh, and the
+// horner / neval / deval evaluators live in src/float64x2/poly.inc — both
+// included only by multifloats_math.cc, where every call site is, so
+// inlining decisions are unchanged and the header stays ~250 lines lighter.
 
 // =============================================================================
 // Roots

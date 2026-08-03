@@ -48,7 +48,6 @@ using multifloats::complex64x2;
 using multifloats_test::q_t;
 using multifloats_test::to_q;
 using multifloats_test::from_q;
-using multifloats_test::q_rel_err;
 using multifloats_test::q_isfinite;
 using multifloats_test::q_isnan;
 using multifloats_test::qstr;
@@ -161,7 +160,6 @@ static q_t qp_mag_min_num(q_t a, q_t b) {
 
 using multifloats_test::mp_t;
 using multifloats_test::to_mp;
-using multifloats_test::mp_rel_err;
 using multifloats_test::mp_isfinite;
 using multifloats_test::mp_isnan;
 
