@@ -75,6 +75,25 @@ find_program(FYPP_EXECUTABLE fypp REQUIRED)
 # surfaces are pinned from one definition.
 include(FloatingPointSemantics)
 
+# ON (default) — attach the strict-FP options PUBLIC-ly, so consumers that
+# compile the header-inline DD operators do so under the same contraction
+# rules as this build and get bit-identical results on any target ISA.
+#
+# OFF — attach nothing. Accuracy is unaffected either way (both settings
+# land within ~2 DD-eps; contraction is marginally *more* accurate for
+# multiply), so this trades cross-ISA bit-identity for leaving the
+# consumer's own translation units alone: `-ffp-contract=off` applies to a
+# whole TU, not just to our headers, so a consumer whose file mixes our
+# operators with their own FMA-heavy loops pays for it in their code too.
+# Nothing in this project's documented behavior promises cross-ISA
+# bit-identity, so turning this off breaks no published contract.
+#
+# Caveat when OFF: on an FMA-capable target the C++ and Fortran front ends
+# may contract differently, which can perturb the three-way bit-identity
+# that `precision_abi_equivalence` asserts.
+option(MULTIFLOATS_PIN_FP_SEMANTICS
+    "Pin strict FP semantics (no contraction) for this build and its consumers" ON)
+
 # Source-only ctests (no compiled executable). Both check that committed
 # generated artifacts (dd_constants.hh, the Fortran ABI module) haven't
 # drifted from their generators. Gated on BUILD_TESTING so downstream
@@ -252,6 +271,42 @@ if(BUILD_TESTING)
     add_test(NAME fuzz_cpp_determinism
         COMMAND bash -c
         "diff <($<TARGET_FILE:cpp_fuzz> 2000 0xc0ffee) <($<TARGET_FILE:cpp_fuzz> 2000 0xc0ffee)")
+
+    # FP-contraction contract. Two builds of the same probe — one plain, one
+    # explicitly asking for contraction — must agree, because the strict-FP
+    # options multifloats attaches PUBLIC-ly come after the target's own
+    # options on the command line and neutralize the request. Catches the
+    # pinning being dropped or narrowed back to PRIVATE, which no other test
+    # would notice: baseline x86-64 has no FMA to fuse into, so the rest of
+    # the suite passes either way. See test/support/fp_contract_probe.cc.
+    #
+    # Only meaningful when the pinning is actually on, and only when the
+    # compiler understands the flags used to request contraction.
+    if(MULTIFLOATS_PIN_FP_SEMANTICS)
+        include(CheckCXXCompilerFlag)
+        check_cxx_compiler_flag(-ffp-contract=fast MULTIFLOATS_CXX_HAS_FP_CONTRACT)
+        # x86-64 needs FMA enabled before there is anything to contract into;
+        # on AArch64 FMA is in the base ISA and -mfma does not exist.
+        check_cxx_compiler_flag(-mfma MULTIFLOATS_CXX_HAS_MFMA)
+        if(MULTIFLOATS_CXX_HAS_FP_CONTRACT)
+            set(_mf_contract_flags -ffp-contract=fast)
+            if(MULTIFLOATS_CXX_HAS_MFMA)
+                list(APPEND _mf_contract_flags -mfma)
+            endif()
+
+            mf_add_cpp_executable(fp_contract_plain
+                ./test/support/fp_contract_probe.cc)
+            mf_add_cpp_executable(fp_contract_contracted
+                ./test/support/fp_contract_probe.cc)
+            target_compile_options(fp_contract_contracted
+                PRIVATE ${_mf_contract_flags})
+
+            add_test(NAME fp_contract_pinned
+                COMMAND bash -c
+                "diff <($<TARGET_FILE:fp_contract_plain>) <($<TARGET_FILE:fp_contract_contracted>)")
+            unset(_mf_contract_flags)
+        endif()
+    endif()
 
     # Fortran tests
     mf_add_fortran_executable(fortran_precision ./test/unit/precision.f90)

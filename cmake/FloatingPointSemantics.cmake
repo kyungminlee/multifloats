@@ -44,10 +44,17 @@
 # options. Both flags are guarded by COMPILE_LANG_AND_ID generator
 # expressions, so a target that mixes languages, or a consumer building with
 # a different compiler, only ever sees the flags that apply to it.
+#
+# A no-op when MULTIFLOATS_PIN_FP_SEMANTICS is OFF; see the option's
+# rationale in the top-level CMakeLists.txt for what that costs.
 function(multifloats_pin_fp_semantics tgt)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "LANG" "")
     if(NOT ARG_LANG)
         message(FATAL_ERROR "multifloats_pin_fp_semantics: LANG is required")
+    endif()
+
+    if(NOT MULTIFLOATS_PIN_FP_SEMANTICS)
+        return()
     endif()
 
     if(ARG_LANG STREQUAL "CXX")
