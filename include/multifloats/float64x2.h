@@ -442,7 +442,10 @@ MULTIFLOATS_API float64x2 modulodd(float64x2 a, float64x2 b);
 MULTIFLOATS_API float64x2 fdimdd(float64x2 a, float64x2 b);
 /// @brief Magnitude of `a` with the sign of `b`.
 MULTIFLOATS_API float64x2 copysigndd(float64x2 a, float64x2 b);
-/// @brief Fused multiply-add `a * b + c` with a single rounding.
+/// @brief Multiply-add `a * b + c`. **Not** fused: this is a DD multiply
+///        followed by a DD add, with each step rounded to double-double.
+///        Provided for `cmath` interface parity, not for the extra precision
+///        a hardware `fma` would give.
 MULTIFLOATS_API float64x2 fmadd(float64x2 a, float64x2 b, float64x2 c);
 
 /* Exponential / logarithmic. `expm1dd` / `log1pdd` are the
@@ -832,9 +835,14 @@ MULTIFLOATS_API complex64x2 cexpidd(float64x2 a);
 
 /* ----------------------------------------------------------------------------
  * C23-style `f64x2` aliases. Every libquadmath-style `*dd` entry point above
- * has a strong-symbol alias spelled with the `f64x2` type tag (e.g.
- * `sinf64x2`, `cabsf64x2`). The two names always refer to the same symbol;
- * pick whichever convention you prefer.
+ * also exists under an `f64x2` type-tagged spelling (e.g. `sinf64x2`,
+ * `cabsf64x2`), with identical semantics. "Alias" is the naming convention,
+ * not the link-time mechanism: these are distinct symbols, each a thin
+ * forwarder to its `*dd` counterpart, because Mach-O has no strong symbol
+ * aliases (see src/float64x2/f64x2_aliases.inc). So `&sindd == &sinf64x2` is
+ * false — take addresses of one spelling or the other, not both. At -O2 the
+ * forwarder is a tail call; the call cost is negligible, but it is not zero.
+ * Otherwise pick whichever convention you prefer.
  *   - `dd`     — short, matches double-double literature and libquadmath's
  *                `q` style (e.g. `sindd`, `cabsdd`).
  *   - `f64x2`  — mirrors C23 / glibc's `_Float128` → `f128` suffix
@@ -878,7 +886,7 @@ MULTIFLOATS_API float64x2 modulof64x2(float64x2 a, float64x2 b);
 MULTIFLOATS_API float64x2 fdimf64x2(float64x2 a, float64x2 b);
 /// @brief Magnitude of `a` with the sign of `b`. (`f64x2`-tagged spelling of `copysigndd`)
 MULTIFLOATS_API float64x2 copysignf64x2(float64x2 a, float64x2 b);
-/// @brief Fused multiply-add `a * b + c` with a single rounding. (`f64x2`-tagged spelling of `fmadd`)
+/// @brief Multiply-add `a * b + c`; **not** fused — see `fmadd`. (`f64x2`-tagged spelling of `fmadd`)
 MULTIFLOATS_API float64x2 fmaf64x2(float64x2 a, float64x2 b, float64x2 c);
 /// @brief Base-e exponential, `e**a`. (`f64x2`-tagged spelling of `expdd`)
 MULTIFLOATS_API float64x2 expf64x2(float64x2 a);
@@ -1634,9 +1642,12 @@ inline constexpr float64x2 rint(float64x2 const &x) { return nearbyint(x); }
 
 // C23 fromfp / ufromfp / fromfpx / ufromfpx: round x to integer per
 // the requested rounding mode and return as intmax_t / uintmax_t IF
-// it fits in `width` bits; otherwise raise FE_INVALID and return
-// IM_MIN / IM_MAX (the *fp variants raise FE_INEXACT in addition,
-// when the rounding actually moved the value).
+// it fits in `width` bits; otherwise raise FE_INVALID and return an
+// unspecified value. C23 leaves that value unspecified; here it is
+// INTMAX_MIN from fromfp / fromfpx and **0** from ufromfp / ufromfpx —
+// do not test for UINTMAX_MAX. NaN and infinity take the same path.
+// The *fpx variants — not the plain ones — additionally raise FE_INEXACT
+// when the rounding actually moved the value.
 //
 // `rnd` is one of the C23 FP_INT_* rounding-direction macros (NOT the FE_*
 // rounding-environment macros — they have different values):
@@ -1999,10 +2010,12 @@ inline float64x2 nan(const char *tagp) {
 // Basic arithmetic helpers
 // =============================================================================
 
-/// @brief Fused multiply-add `x*y + z` with a single rounding.
+/// @brief Multiply-add `x*y + z`. **Not** fused: the multiply is rounded to
+///        double-double before the add, so this carries two roundings, not
+///        one. Named `fma` for `cmath` interface parity only — it does not
+///        give the extra precision a hardware `fma` would.
 inline constexpr float64x2 fma(float64x2 const &x, float64x2 const &y,
                                float64x2 const &z) {
-  // Not a hardware fma, but provides the cmath interface.
   return x * y + z;
 }
 
