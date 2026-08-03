@@ -207,6 +207,23 @@ endif()
 # pattern (see cmake/FortranCompiler.cmake), on a different ABI axis
 # (LTO bytecode here, .mod format there).
 #
+# The two tag vocabularies look near-identical — `gcc-15` here versus
+# `gfortran-15` there — and are deliberately NOT unified. They partition
+# compilers by different equivalence relations:
+#
+#   * This tag names the *bytecode producer*, so it merges front ends that
+#     emit the same IR: LLVMFlang is tagged `clang-<major>` below, because
+#     an LLVM 19 flang and an LLVM 19 clang produce interchangeable bitcode.
+#   * FORTRAN_COMPILER_TAG names the *front end*, because it labels `.mod`
+#     files and module-mangled symbols, which are front-end-specific. There
+#     LLVMFlang is `flang-<major>`, distinct from clang.
+#
+# The Fortran archive carries the stricter front-end tag even for its LTO
+# variant (`libmultifloatsf-lto-gfortran-15.a`) — over-constraining is safe
+# there and required by the .mod locking, whereas applying the same
+# strictness to the C++ archive would split builds that are genuinely
+# interchangeable. Collapsing the two would break one side or the other.
+#
 # The detection snippet is shared between producer (this file, at build
 # time) and consumer (the generated multifloatsConfig.cmake, at
 # find_package time) so both compute identical tags. Without that, the
