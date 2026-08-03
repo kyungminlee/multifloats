@@ -677,8 +677,9 @@ atan(complex<multifloats::float64x2> const &z) {
 
 // ---- Value accessors -------------------------------------------------------
 
-// |z| via the scale-aware path shared with std::log: avoids overflow when
-// |z| exceeds DBL_MAX even though hypot(a,b) itself would saturate.
+// |z| = hypot(re, im). multifloats::hypot is already overflow-safe — it
+// scales by an exact power of two before squaring — so there is nothing to
+// add here.
 template <>
 multifloats::float64x2
 abs(complex<multifloats::float64x2> const &z) {

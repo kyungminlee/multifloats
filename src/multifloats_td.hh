@@ -61,16 +61,18 @@ float64x3 td_negate(float64x3 const &a);
 // through the TSUM accumulator in a single descending pass.
 float64x3 td_add_td(float64x3 const &a, float64x3 const &b);
 
-// TD × DD → TD. Six two_prods + a scalar product (the DD has no third
-// limb, so the three 9-way products involving b's missing lo are dropped;
-// net cost is ~40% fewer ops than td_mul_td).
+// TD × DD → TD. Five two_prods + one bare scalar product a2*b1 (~2^-159,
+// already below TD output resolution, so it needs no error term). The DD
+// has no third limb, so the three 9-way products involving b's missing lo
+// are dropped; net cost is ~40% fewer ops than td_mul_td.
 float64x3 td_mul_dd(float64x3 const &a, float64x2 const &b);
 
 // TD × TD → TD. Exact 9-way scalar expansion via two_prod (FMA), fed into
 // a TSUM accumulator in magnitude-descending order so the high bits land
-// in T0 and residuals in T1/T2. The two lowest-order terms a.lo·b.mid,
-// a.mid·b.lo, a.lo·b.lo sit ~2^-159 below T0 — below the TD output
-// resolution; kept for symmetry (TSUM absorbs them without cost).
+// in T0 and residuals in T1/T2. Not all nine survive: a.mid·b.lo and
+// a.lo·b.mid sit ~2^-159 below T0 — already past the TD output resolution,
+// but kept as bare products (TSUM absorbs them without cost). a.lo·b.lo is
+// ~2^-212 and is dropped outright.
 float64x3 td_mul_td(float64x3 const &a, float64x3 const &b);
 
 // TD → DD: fold third limb into second via two_sum, then canonicalize the
