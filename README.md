@@ -342,9 +342,10 @@ wired up with `find_package()` against an installed package — see
 Requires:
 - CMake ≥ 3.27
 - A Fortran 2018 compiler with `REAL(KIND=16)` support and a C++17
-  compiler with `__float128` / libquadmath. On macOS this means Homebrew
-  GCC 13/14/15 (Apple Clang and Apple-shipped LLVM Flang are not
-  sufficient). The build pins `g++-15` / `gfortran-15` automatically; pass
+  compiler with `__float128` / libquadmath. In practice GCC **12 or
+  newer** — release binaries are built for GCC 12/13/14/15. On macOS this
+  means Homebrew GCC 13/14/15 (Apple Clang and Apple-shipped LLVM Flang
+  are not sufficient). The build pins `g++-15` / `gfortran-15` automatically; pass
   `-DCMAKE_CXX_COMPILER=...` / `-DCMAKE_Fortran_COMPILER=...` to override.
 - [`fypp`](https://fypp.readthedocs.io/) on `PATH` (the Fortran source is
   generated at configure time).

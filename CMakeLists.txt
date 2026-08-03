@@ -5,14 +5,14 @@ cmake_minimum_required(VERSION 3.27)
 # does not enable REAL(KIND=16). Override on the command line with
 # -DCMAKE_CXX_COMPILER=... / -DCMAKE_Fortran_COMPILER=...
 if(NOT DEFINED CMAKE_CXX_COMPILER)
-    find_program(_MF_GXX NAMES g++-15 g++-14 g++-13
+    find_program(_MF_GXX NAMES g++-15 g++-14 g++-13 g++-12
         PATHS /opt/homebrew/bin /usr/local/bin /usr/bin)
     if(_MF_GXX)
         set(CMAKE_CXX_COMPILER ${_MF_GXX})
     endif()
 endif()
 if(NOT DEFINED CMAKE_Fortran_COMPILER)
-    find_program(_MF_GFORTRAN NAMES gfortran-15 gfortran-14 gfortran-13
+    find_program(_MF_GFORTRAN NAMES gfortran-15 gfortran-14 gfortran-13 gfortran-12
         PATHS /opt/homebrew/bin /usr/local/bin /usr/bin)
     if(_MF_GFORTRAN)
         set(CMAKE_Fortran_COMPILER ${_MF_GFORTRAN})

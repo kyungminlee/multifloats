@@ -9,7 +9,8 @@ shared library) see the contributor docs in
 
 - CMake ≥ 3.27.
 - A Fortran 2018 compiler with `REAL(KIND=16)` support and a C++17 compiler
-  with `__float128` / libquadmath. On macOS this means Homebrew GCC 13/14/15
+  with `__float128` / libquadmath — GCC **12 or newer**; release binaries
+  are built for GCC 12/13/14/15. On macOS this means Homebrew GCC 13/14/15
   (Apple Clang and Apple-shipped LLVM Flang are not sufficient).
 - [`fypp`](https://fypp.readthedocs.io/) on `PATH` — the Fortran source is
   generated from `fsrc/multifloats.fypp` at configure time.

@@ -35,6 +35,15 @@ committed.
 - A working build toolchain for the repo: CMake ≥ 3.27, GCC 13+
   (Fortran + C++), and `fypp`. See the top-level `README.md`.
 
+  The 13 floor here is **stricter than the library's**, which builds on GCC
+  12. The benchmark drivers mark their feed/drain routines
+  `!GCC$ ATTRIBUTES NOINLINE` (`test/unit/bench.fypp`,
+  `test/unit/bench_abi.f90`) to stop the optimizer folding the timed call
+  away, and gfortran did not accept `NOINLINE` in `!GCC$ ATTRIBUTES` until
+  13 — on 12 it is a hard error, `Unknown attribute in !GCC$ ATTRIBUTES
+  statement`. This is why `release.yml` builds the whole matrix with
+  `MULTIFLOATS_BUILD_BENCH=OFF`.
+
 ## Collecting results on a new machine
 
 From the repo root:
