@@ -373,10 +373,11 @@ static void update_stat(char const *op, double rel,
 
 // Full-DD tier: kernels that should deliver ~106 bits of precision end-to-end.
 // exp/log/trig/hyperbolic/pow/tgamma/lgamma hit full DD via the native
-// polynomial kernels. fmod is excluded because its large-quotient subtraction
-// loses precision through catastrophic cancellation once |x/y| grows; the
-// remainder/remquo/modulo trio share fmod's kernel and inherit its floor,
-// so they are excluded for the same reason.
+// polynomial kernels. fmod is excluded because its `x - n*y` subtraction
+// cancels catastrophically when the true remainder is small next to the
+// operands; the remainder/remquo/modulo trio share fmod's kernel and inherit
+// its floor, so they are excluded for the same reason. They are not thereby
+// unchecked — they have their own measured tier, is_semi_dd, at 1e-21.
 //
 // Complex ops emit "<op>_re" / "<op>_im" stat rows (one per component);
 // matching both here keeps them on the full-DD tier.
@@ -475,6 +476,30 @@ static bool is_reduced_dd(char const *op) {
       "csinpi_re", "csinpi_im",
       "ccospi_re", "ccospi_im",
       "cexpm1_re", "cexpm1_im",
+      nullptr};
+  for (int i = 0; kList[i]; ++i) {
+    if (std::strcmp(kList[i], op) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Semi-DD tier: the fmod/remainder family. `x - n*y` cancels catastrophically
+// whenever the true remainder is small next to the operands, so these lose a
+// chunk of the DD mantissa no matter how the kernel is written. They are the
+// only ops in the harness that neither reach full DD nor deserve the coarse
+// double-precision bound.
+//
+// The bound is measured, not guessed: 15 seeds x up to 400k iterations under
+// the input gate the call sites actually apply (`y != 0 && |x| < 1e20 &&
+// |y| > 1e-20`) put the worst rel_err at 8.0e-23, with typical seeds an order
+// or two below that. 1e-21 leaves ~12x headroom — tight enough to catch a
+// kernel regression, loose enough not to flake on an unlucky seed. Do not
+// tighten to 1e-22 without re-measuring: seeds reaching 7.2e-23 are common.
+static bool is_semi_dd(char const *op) {
+  static char const *kList[] = {
+      "fmod", "modulo", "remainder", "remquo",
       nullptr};
   for (int i = 0; kList[i]; ++i) {
     if (std::strcmp(kList[i], op) == 0) {
@@ -626,12 +651,14 @@ static void check(char const *op, mf::float64x2 const &got, q_t expected,
     rel_err = (double)(diff / abs_exp);
     if (is_full_dd(op)) tol = 1e-26;
     else if (is_reduced_dd(op)) tol = 1e-22;
+    else if (is_semi_dd(op)) tol = 1e-21;
     else if (is_compound(op)) tol = 1e-10;
     else tol = 1e-15;
   } else {
     rel_err = (double)(diff / input_mag);
     if (is_full_dd(op)) tol = 1e-28;
     else if (is_reduced_dd(op)) tol = 1e-22;
+    else if (is_semi_dd(op)) tol = 1e-21;
     else if (is_compound(op)) tol = 1e-10;
     else tol = 1e-15;
   }
@@ -673,10 +700,14 @@ static void check(char const *op, mf::float64x2 const &got, q_t expected,
     // kernel to a real full-DD bound: 5e-30 ≈ 100 DD ulp (1 DD ulp ≈ 5e-32),
     // ~8× above the measured worst full-DD op (compoundn ~6e-31, an
     // input-amplified case) — tight enough to catch a kernel falling off
-    // full-DD, loose enough not to flake. The fmod/remainder family
-    // legitimately degrades at huge arguments, so it keeps the coarse bound.
+    // full-DD, loose enough not to flake.
+    //
+    // The fmod/remainder family gets its own bound rather than either of
+    // those two: its loss is subtractive cancellation in `x - n*y`, which no
+    // oracle precision can remove, so 5e-30 would flake — but 1e-15 is seven
+    // orders looser than the family actually needs. See is_semi_dd.
     bool precision_tier = is_full_dd(op) || is_reduced_dd(op) || is_compound(op);
-    double mtol = precision_tier ? 5e-30 : 1e-15;
+    double mtol = precision_tier ? 5e-30 : (is_semi_dd(op) ? 1e-21 : 1e-15);
     q_t huge_edge_mp = (q_t)0x1.fffffffffffffp+1023q * (q_t)0.99q;
     if (rdd > mtol && abs_exp <= huge_edge_mp) {
       ++g_failures;
