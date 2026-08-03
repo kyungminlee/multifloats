@@ -16,18 +16,18 @@ configure_file(
     ${MULTIFLOATS_GENERATED_INCLUDE_DIR}/multifloats/version.h
     @ONLY)
 
-# ABI bookkeeping — parse MULTIFLOATS_ABI_VERSION straight out of the header
-# so a bump there is the single source of truth. Without this, SOVERSION and
-# the header constant drift silently and the shared-library build would ship a
-# wrongly-tagged soname. SOVERSION is only honored on shared libraries, but the
-# static archive carries it too so `BUILD_SHARED_LIBS=ON` records the right one.
-file(STRINGS "${MULTIFLOATS_PUBLIC_INCLUDE_DIR}/multifloats/float64x2.h"
-     _mf_abi_line REGEX "^#define[ \t]+MULTIFLOATS_ABI_VERSION[ \t]+[0-9]+")
-if(NOT _mf_abi_line)
-    message(FATAL_ERROR "multifloats: could not find MULTIFLOATS_ABI_VERSION in include/multifloats/float64x2.h")
+# ABI bookkeeping — MULTIFLOATS_ABI_VERSION is parsed out of
+# include/multifloats/float64x2.h by the top-level CMakeLists.txt (which has to
+# do it there so the fsrc/ sibling inherits it too) and reaches this scope
+# through add_subdirectory. The header #define is the single source of truth;
+# it drives SOVERSION below, so a bump there can't drift from the shipped
+# soname. SOVERSION is only honored on shared libraries, but the static archive
+# carries it too so `BUILD_SHARED_LIBS=ON` records the right one.
+if(NOT MULTIFLOATS_ABI_VERSION)
+    message(FATAL_ERROR
+        "multifloats: MULTIFLOATS_ABI_VERSION is unset. src/ is not a "
+        "standalone project — add it via the top-level CMakeLists.txt.")
 endif()
-string(REGEX REPLACE "^#define[ \t]+MULTIFLOATS_ABI_VERSION[ \t]+([0-9]+).*$"
-       "\\1" MULTIFLOATS_ABI_VERSION "${_mf_abi_line}")
 
 # Hide all C++ symbols; only extern "C" dd_* functions are exported.
 # Optional because some consumers want full visibility for debugging,
