@@ -70,6 +70,11 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 find_program(FYPP_EXECUTABLE fypp REQUIRED)
 
+# The floating-point contract the DD error-free transformations require.
+# Included here rather than in src/ and fsrc/ separately so both language
+# surfaces are pinned from one definition.
+include(FloatingPointSemantics)
+
 # Source-only ctests (no compiled executable). Both check that committed
 # generated artifacts (dd_constants.hh, the Fortran ABI module) haven't
 # drifted from their generators. Gated on BUILD_TESTING so downstream
