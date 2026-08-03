@@ -64,7 +64,7 @@ under `share/multifloatsf/src/`, and the docs under `share/doc/multifloats/`.
 
 | Tag | Example | Set by | Classifies by |
 | --- | ------- | ------ | ------------- |
-| `<cxx-tag>` | `gcc-15` | `MULTIFLOATS_CXX_TAG`, `src/CMakeLists.txt` | LTO **bytecode producer** |
+| `<cxx-tag>` | `gcc-15` | `MULTIFLOATS_CXX_TAG`, `cmake/CxxCompilerTag.cmake` | LTO **bytecode producer** |
 | `<fc-tag>` | `gfortran-15` | `FORTRAN_COMPILER_TAG`, `cmake/FortranCompiler.cmake` | Fortran **front end** |
 | `.mod` dir | `fmod/gfortran-mod16` | `FORTRAN_MOD_COMPAT_TAG`, same file | `.mod` **format version** |
 

@@ -203,10 +203,10 @@ endif()
 #
 # Both name the *front end* (gfortran-15, flang-19), because what they label
 # is front-end-specific: .mod format and module-mangled symbols. Do not fold
-# them together with MULTIFLOATS_CXX_TAG in src/CMakeLists.txt, which looks
-# like the same thing spelled `gcc-15` but is not — that one names the LTO
-# bytecode producer and therefore merges LLVMFlang into `clang`, a merge that
-# is wrong for anything .mod-locked. See the comment above _MF_CXX_DETECT_CODE.
+# them together with MULTIFLOATS_CXX_TAG in cmake/CxxCompilerTag.cmake, which
+# looks like the same thing spelled `gcc-15` but is not — that one names the
+# LTO bytecode producer and therefore merges LLVMFlang into `clang`, a merge
+# that is wrong for anything .mod-locked. See that file's header comment.
 # ---------------------------------------------------------------------------
 set(FORTRAN_COMPILER_TAG "${FORTRAN_COMPILER_FAMILY}-${_fc_abi_version}")
 unset(_fc_abi_version)

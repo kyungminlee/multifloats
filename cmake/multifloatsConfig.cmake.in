@@ -1,0 +1,36 @@
+# multifloatsConfig.cmake — auto-generated, best-fit selector.
+# Tries an exact compiler-tag match first (LTO build), falls back to
+# the compiler-agnostic non-LTO build.
+@MF_CXX_DETECT_CODE@
+set(_mf_targets "${CMAKE_CURRENT_LIST_DIR}/multifloatsTargets-lto-${_mf_cxx_tag}.cmake")
+if(NOT EXISTS "${_mf_targets}")
+    set(_mf_targets "${CMAKE_CURRENT_LIST_DIR}/multifloatsTargets-nolto.cmake")
+endif()
+if(NOT EXISTS "${_mf_targets}")
+    file(GLOB _mf_available "${CMAKE_CURRENT_LIST_DIR}/multifloatsTargets-lto-*.cmake")
+    set(_mf_avail_tags "")
+    foreach(_mf_f IN LISTS _mf_available)
+        get_filename_component(_mf_fn "${_mf_f}" NAME)
+        # Strip per-config helpers (CMake generates <export>-<config>.cmake
+        # alongside the main file; only the main file is a compiler tag).
+        if(_mf_fn MATCHES "-(noconfig|release|debug|relwithdebinfo|minsizerel)\\.cmake$")
+            continue()
+        endif()
+        string(REGEX REPLACE "^multifloatsTargets-lto-(.*)\\.cmake$" "\\1" _mf_t "${_mf_fn}")
+        list(APPEND _mf_avail_tags "${_mf_t}")
+    endforeach()
+    list(SORT _mf_avail_tags)
+    list(JOIN _mf_avail_tags ", " _mf_avail_list)
+    set(${CMAKE_FIND_PACKAGE_NAME}_FOUND FALSE)
+    set(${CMAKE_FIND_PACKAGE_NAME}_NOT_FOUND_MESSAGE
+        "multifloats: no build matching compiler '${_mf_cxx_tag}' and no portable non-LTO build installed. LTO tags available: [${_mf_avail_list}]. Rebuild with the same compiler, or install a non-LTO build (-DMULTIFLOATS_USE_LTO=OFF).")
+    unset(_mf_cxx_tag)
+    unset(_mf_targets)
+    unset(_mf_available)
+    unset(_mf_avail_tags)
+    unset(_mf_avail_list)
+    return()
+endif()
+include("${_mf_targets}")
+unset(_mf_cxx_tag)
+unset(_mf_targets)
