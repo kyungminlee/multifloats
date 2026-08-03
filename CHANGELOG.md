@@ -6,6 +6,60 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Dates are ISO-8601 UTC.
 
+## [0.12.0] — 2026-08-03
+
+Numeric results are unchanged on every platform this project has ever built
+on. The minor bump is for a build-interface change: consumers now inherit the
+floating-point options the library is compiled under, which on FMA-capable
+targets changes the low limb they compute from the header-inline operators.
+
+### Changed
+
+- **Strict FP semantics now reach consumers.** `-ffp-contract=off` (and
+  `-fp-model=precise` on Intel) were attached `PRIVATE`, so they pinned the
+  compiled library and stopped there. But `float64x2`'s arithmetic operators
+  are defined inline in the public header — a consumer compiles the
+  error-free transformations into its *own* translation units, and two of them
+  (`operator*`'s `p01 += p10` and `operator/`'s `qlo = e00 + one_prod(...)`)
+  are mul-then-add and contract into an FMA under the compiler default. The
+  options are now `PUBLIC` and travel through the installed export set, so a
+  consumer's DD results match the library's on any target ISA.
+
+  This is a reproducibility fix, not an accuracy fix. Measured against a
+  `__float128` oracle over 500k random pairs, both settings land within ~2
+  DD-eps (contraction is marginally *more* accurate for multiply). It was also
+  invisible on baseline x86-64, which has no FMA in the base ISA to contract
+  into; the divergence affected `-march=native`, `-mfma`, and all AArch64.
+
+  Consumers who would rather not have a whole-translation-unit flag imposed
+  can configure with `-DMULTIFLOATS_PIN_FP_SEMANTICS=OFF`; see below.
+
+- The FP options were also duplicated between `src/` and `fsrc/` as four
+  compiler-id branches. They now come from one definition,
+  `cmake/FloatingPointSemantics.cmake`.
+
+### Added
+
+- **`MULTIFLOATS_PIN_FP_SEMANTICS`** (default `ON`). `OFF` attaches no FP
+  options at all, trading cross-ISA bit-identity — which nothing in this
+  project's documented behavior promises — for leaving the consumer's own
+  translation units alone. Caveat: on an FMA-capable target the C++ and
+  Fortran front ends may then contract differently, which can perturb the
+  three-way bit-identity `precision_abi_equivalence` asserts.
+- **`fp_contract_pinned` ctest.** Builds `test/support/fp_contract_probe.cc`
+  twice — plainly, and with contraction explicitly requested — and diffs the
+  result hashes. Nothing else in the suite would catch the pinning being
+  dropped, because baseline x86-64 has no FMA to fuse into.
+
+### Fixed
+
+- Sized the `fpclassify` failure-report buffer in `test/unit/fuzz.cc` for its
+  longest input; `cpp_fuzz` now builds warning-free.
+- Corrected stale file paths, numeric comments, and API claims across the
+  headers, README, docs, and helper scripts, and removed dead declarations,
+  an unused generated constant, and an unused CMake helper. No behavioral
+  change; verified bit-identical over 233054 dumped values.
+
 ## [0.11.1] — 2026-08-02
 
 Packaging only — no changes to numeric behavior, the ABI, or the public
