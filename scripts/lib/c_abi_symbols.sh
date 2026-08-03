@@ -11,7 +11,7 @@
 # Keeping it here means every script audits the exact same symbol set.
 #
 # Usage:
-#   list_c_abi_symbols <path/to/multifloats.h>
+#   list_c_abi_symbols <path/to/multifloats/float64x2.h>
 #
 # Emits one bare symbol name per line, sorted and deduplicated: the name of
 # every `MULTIFLOATS_API <type> <name>(` declaration in the header. The sed

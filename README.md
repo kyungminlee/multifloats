@@ -405,12 +405,12 @@ ctest --test-dir build --output-on-failure
 | `precision_fortran`        | Fortran  | Targeted vs-quad precision checks for constructors, assignments, every arithmetic and reduction op, and edge-case sweeps (signed zero, infinities, NaN propagation, subnormal/huge boundary, ULP boundary, dim/mask/back reduction variants). |
 | `fuzz_fortran`             | Fortran  | 1M random pairs through every public function for which random real input is meaningful. Adversarial input strategies cover subnormals, near-cancellation, overflow boundary, and non-finite limbs. Prints a per-op `(max_rel, mean_rel, count)` precision report at the end. |
 | `precision_fortran_unit`   | Fortran  | Hand-written assertions for arithmetic, signed zero, NaN/Inf propagation, classification, math intrinsics, and rounding. |
-| `precision_abi_equivalence`| Fortran  | Cross-checks the three DD entry paths (native Fortran ops / C wrapper via `multifloats.h` / hand-written `bind(c)` reimpl in `test/dd_bindc.f90`) produce bit-identical results. |
-| `precision_cpp`            | C++      | Targeted vs-`__float128` precision checks for `include/multifloats.h`. |
+| `precision_abi_equivalence`| Fortran  | `test/integration/abi_equivalence.f90`: cross-checks that the Fortran-native path and the C-ABI path (via the shared `bind(c)` mirror in `test/support/c_abi_bindings.f90`) agree — hi limb bit-exact, lo limb within 4 dp ULPs for the compensated ops and bit-exact for the rest. |
+| `precision_cpp`            | C++      | Targeted vs-`__float128` precision checks for the C++ header path. |
 | `fuzz_cpp`                 | C++      | C++ fuzz with the same precision-report machinery as the Fortran fuzz. |
 | `fuzz_cpp_determinism` / `fuzz_fortran_determinism` | shell | Diff two runs of the fuzz binaries to catch non-deterministic state. |
 | `dd_constants_up_to_date`  | Python   | Re-runs `codegen/gen_constants.py --check` to detect drift between `src/dd_constants.hh` and the generator. |
-| `fortran_abi_sync`         | shell    | `scripts/check_fortran_abi_sync.sh`: every `bind(c, name=*dd*)` in the generated Fortran module must match a `MULTIFLOATS_API` entry in `multifloats.h`. |
+| `fortran_abi_sync`         | shell    | `scripts/check_fortran_abi_sync.sh`: every `bind(c, name=*dd*)` in the generated Fortran module must match a `MULTIFLOATS_API` entry in `include/multifloats/float64x2.h`. |
 
 ### Optional: MPFR-based 3-way precision test
 

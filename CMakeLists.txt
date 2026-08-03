@@ -98,8 +98,10 @@ if(BUILD_TESTING)
     endif()
 
     # Fortran <-> C ABI sync: every `bind(c, name=*dd*)` declaration in the
-    # generated Fortran module must match a MULTIFLOATS_API entry in
-    # multifloats.h. See scripts/check_fortran_abi_sync.sh for the rule and
+    # generated Fortran module must match a MULTIFLOATS_API entry in the
+    # public header include/multifloats/float64x2.h — which is what gets
+    # passed below; include/multifloats.h is only a forwarding shim and
+    # declares nothing. See scripts/check_fortran_abi_sync.sh for the rule and
     # the (intentional) asymmetry — the C header is a superset because
     # Fortran reimplements basic arithmetic natively.
     add_test(NAME fortran_abi_sync

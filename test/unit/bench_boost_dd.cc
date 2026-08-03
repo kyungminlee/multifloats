@@ -1,5 +1,5 @@
 // Timing benchmark for boost::multiprecision::cpp_double_double, mirroring
-// test/bench.cc structure: same workspace size, same rep counts, same anti-DCE
+// test/unit/bench.cc structure: same workspace size, same rep counts, same anti-DCE
 // drain pattern, same column layout. Both legs (qp via libquadmath, DD via
 // boost) get identical inputs round-tripped through the boost backend so qp
 // holds nothing past what DD can represent.
@@ -33,7 +33,7 @@ using clk = std::chrono::steady_clock;
 
 // =============================================================================
 // fx:: overload set — picks the boost cpp_double_double or qp leg from one
-// op name. Unary / binary mirrors test/bench.cc's fx::WRAP_REAL_UNARY pattern.
+// op name. Unary / binary mirrors test/unit/bench.cc's fx::WRAP_REAL_UNARY pattern.
 // =============================================================================
 
 namespace fx {
@@ -129,7 +129,7 @@ inline q_t                lgamma_op(q_t x) { return ::lgammaq(x); }
 }  // namespace fx
 
 // =============================================================================
-// Workspaces — same shape and population strategy as test/bench.cc.
+// Workspaces — same shape and population strategy as test/unit/bench.cc.
 // =============================================================================
 
 static constexpr int N              = 1024;
@@ -196,7 +196,7 @@ static void report(const char *name, long n_ops, double tq, double tf) {
 }
 
 // =============================================================================
-// BENCH macro — same shape as test/bench.cc.
+// BENCH macro — same shape as test/unit/bench.cc.
 // =============================================================================
 
 #define BENCH(NAME, REPS, QEXPR, MEXPR, QFB, MFB)                              \

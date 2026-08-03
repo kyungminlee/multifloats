@@ -9,7 +9,7 @@
 // covered by test/abi_equivalence.f90.
 //
 // Strategy: generate a random (q1, q2) pair using the same generator
-// as test/fuzz.cc, project to float64x2 on both sides, and require
+// as test/unit/fuzz.cc, project to float64x2 on both sides, and require
 // bit-for-bit agreement on both limbs. Any mismatch indicates real
 // algorithmic drift between src/ and fsrc/ that libquadmath-only
 // oracles cannot detect (both sides agree to DD precision against qp

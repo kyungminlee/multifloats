@@ -1,7 +1,9 @@
 #!/bin/bash
 # Verify that every `bind(c, name=<sym>)` binding in the generated Fortran
 # module whose target ends in `dd` (or `dd_<suffix>`, e.g. matmuldd_mm)
-# has a matching MULTIFLOATS_API declaration in include/multifloats.h.
+# has a matching MULTIFLOATS_API declaration in the public header
+# include/multifloats/float64x2.h. (include/multifloats.h is only a shim
+# that forwards to it and declares nothing itself.)
 # This catches a class of drift the audit called out under M2: if someone
 # adds or renames an extern "C" entry point in the C header without
 # updating the hand-mirrored Fortran interfaces, the binding would become
@@ -14,7 +16,7 @@
 # the Fortran bindings.
 #
 # Usage:
-#   check_fortran_abi_sync.sh <path/to/multifloats.h> <path/to/generated.f90>
+#   check_fortran_abi_sync.sh <path/to/multifloats/float64x2.h> <path/to/generated.f90>
 set -e
 . "$(dirname "$0")/lib/c_abi_symbols.sh"
 HEADER="$1"

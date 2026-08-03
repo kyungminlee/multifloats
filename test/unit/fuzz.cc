@@ -1143,7 +1143,7 @@ static void fuzz_mixed_binary(mf::float64x2 const &f1, mf::float64x2 const &f2,
   // reference parses cleanly as `q1 + (q_t)d1 * (q2 - q1)`.
   // Endpoint exactness is implicit — sweeping t == 0 / t == 1
   // explicitly would need its own branch and is covered by the
-  // C++20 contract reading test/test.cc.
+  // C++20 contract reading test/unit/test.cc.
   CHK("lerp",
       mf::lerp(f1, f2, mf::float64x2(d1)),
       q1 + (q_t)d1 * (q2 - q1),

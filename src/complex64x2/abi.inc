@@ -43,7 +43,7 @@ complex64x2 csubdd(complex64x2 a, complex64x2 b) {
 // shed cancellation bits below DD precision, so re-run that component
 // through `dd_cross_diff` to recover the full DD answer. The detector
 // also fires on the classic exact-zero witness a = (1, ε), b = (-1, ε)
-// pinned by `test_complex_mul_cancellation` in test/test.cc: Re sees
+// pinned by `test_complex_mul_cancellation` in test/unit/test.cc: Re sees
 // no cancellation so the cheap path keeps the full-DD -1 - ε²; Im
 // hi-limbs cancel exactly, the compensated path returns exact 0.
 //

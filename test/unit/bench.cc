@@ -6,7 +6,7 @@
 // C ABI (not the C++ header-only inline path), so the timings reflect
 // what a real C or Fortran-bind-c caller sees.
 //
-// Precision measurement lives in test/fuzz.cc (compiled with -DUSE_MPFR);
+// Precision measurement lives in test/unit/fuzz.cc (compiled with -DUSE_MPFR);
 // this file is timing-only.
 //
 // The three function families follow a consistent suffix scheme —
