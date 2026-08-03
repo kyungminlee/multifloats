@@ -9,7 +9,8 @@ shared library) see the contributor docs in
 
 - CMake ≥ 3.27.
 - A Fortran 2018 compiler with `REAL(KIND=16)` support and a C++17 compiler
-  with `__float128` / libquadmath. On macOS this means Homebrew GCC 13/14/15
+  with `__float128` / libquadmath — GCC **12 or newer**; release binaries
+  are built for GCC 12/13/14/15. On macOS this means Homebrew GCC 13/14/15
   (Apple Clang and Apple-shipped LLVM Flang are not sufficient).
 - [`fypp`](https://fypp.readthedocs.io/) on `PATH` — the Fortran source is
   generated from `fsrc/multifloats.fypp` at configure time.
@@ -27,8 +28,13 @@ A default build produces only the two installable libraries:
   the default; the portable non-LTO build is `libmultifloats-nolto.a`). The
   API is header-only via `include/multifloats/float64x2.h`; this archive holds
   the out-of-line math bodies and the `extern "C"` `*dd` entry points.
-- **`libmultifloatsf-<lto|nolto>-<compiler>.a`** — the Fortran module library
-  (always compiler-tagged, since a Fortran `.mod` is version-locked).
+- **`libmultifloatsf.a`** — the Fortran module library. A default install does
+  not ship it: it installs the Fortran **source** instead, under
+  `share/multifloatsf/src/`, and `find_package(multifloatsf)` compiles the
+  module with your compiler. With
+  `-DMULTIFLOATSF_INSTALL_PRECOMPILED_MOD=ON` the archive is installed as
+  `libmultifloatsf-<lto|nolto>-<compiler>.a` — always compiler-tagged, since a
+  Fortran `.mod` is version-locked.
 
 Everything else — tests, benchmarks, MPFR / Boost comparison harnesses — is
 opt-in and is **not** pulled into a default consumer build.

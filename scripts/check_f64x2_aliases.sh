@@ -11,7 +11,7 @@
 # surfaces the drift as a ctest failure instead, in both directions.
 #
 # Usage:
-#   check_f64x2_aliases.sh <path/to/multifloats.h> <forwarder-src>...
+#   check_f64x2_aliases.sh <path/to/multifloats/float64x2.h> <forwarder-src>...
 set -e
 . "$(dirname "$0")/lib/c_abi_symbols.sh"
 HEADER="$1"

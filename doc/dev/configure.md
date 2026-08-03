@@ -8,7 +8,8 @@ itself see [Build](build.md).
 
 - **CMake ≥ 3.27.**
 - **A Fortran 2018 compiler** with `REAL(KIND=16)` support **and a C++17
-  compiler** with `__float128` / libquadmath. In practice this is GCC. On
+  compiler** with `__float128` / libquadmath. In practice this is GCC, **12
+  or newer** — the release matrix covers GCC 12/13/14/15. On
   macOS it means Homebrew GCC 13/14/15 — Apple Clang and Apple-shipped LLVM
   Flang lack `__float128` / `REAL(KIND=16)` and are not sufficient. The build
   pins `g++-15` / `gfortran-15` automatically; override with

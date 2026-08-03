@@ -6,6 +6,91 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Dates are ISO-8601 UTC.
 
+## [0.12.0] — 2026-08-03
+
+Numeric results are unchanged on every platform this project has ever built
+on. The minor bump is for a build-interface change: consumers now inherit the
+floating-point options the library is compiled under, which on FMA-capable
+targets changes the low limb they compute from the header-inline operators.
+
+### Changed
+
+- **Strict FP semantics now reach consumers.** `-ffp-contract=off` (and
+  `-fp-model=precise` on Intel) were attached `PRIVATE`, so they pinned the
+  compiled library and stopped there. But `float64x2`'s arithmetic operators
+  are defined inline in the public header — a consumer compiles the
+  error-free transformations into its *own* translation units, and two of them
+  (`operator*`'s `p01 += p10` and `operator/`'s `qlo = e00 + one_prod(...)`)
+  are mul-then-add and contract into an FMA under the compiler default. The
+  options are now `PUBLIC` and travel through the installed export set, so a
+  consumer's DD results match the library's on any target ISA.
+
+  This is a reproducibility fix, not an accuracy fix. Measured against a
+  `__float128` oracle over 500k random pairs, both settings land within ~2
+  DD-eps (contraction is marginally *more* accurate for multiply). It was also
+  invisible on baseline x86-64, which has no FMA in the base ISA to contract
+  into; the divergence affected `-march=native`, `-mfma`, and all AArch64.
+
+  Consumers who would rather not have a whole-translation-unit flag imposed
+  can configure with `-DMULTIFLOATS_PIN_FP_SEMANTICS=OFF`; see below.
+
+- The FP options were also duplicated between `src/` and `fsrc/` as four
+  compiler-id branches. They now come from one definition,
+  `cmake/FloatingPointSemantics.cmake`.
+
+- **The test tree moved to `test/CMakeLists.txt`.** The root `CMakeLists.txt`
+  was 506 lines, ~300 of them test and benchmark scaffolding that is neither
+  installed nor exported; it is now 171. Same 16 ctests, same names, and
+  executables still land in the build root, so the `build/cpp_fuzz` /
+  `build/cpp_bench` invocations in the docs and in
+  `scripts/build_op_matrix.py` are unaffected.
+
+### Added
+
+- **`MULTIFLOATS_PIN_FP_SEMANTICS`** (default `ON`). `OFF` attaches no FP
+  options at all, trading cross-ISA bit-identity — which nothing in this
+  project's documented behavior promises — for leaving the consumer's own
+  translation units alone. Caveat: on an FMA-capable target the C++ and
+  Fortran front ends may then contract differently, which can perturb the
+  three-way bit-identity `precision_abi_equivalence` asserts.
+- **`fp_contract_pinned` ctest.** Builds `test/support/fp_contract_probe.cc`
+  twice — plainly, and with contraction explicitly requested — and diffs the
+  result hashes. Nothing else in the suite would catch the pinning being
+  dropped, because baseline x86-64 has no FMA to fuse into.
+
+- **`doc/dev/artifacts.md`** — one manifest for what the build produces: the
+  four axes (LTO, shared library, precompiled Fortran module, compiler
+  identity), the archive and targets-file naming matrix, what each of the
+  three compiler tags (`gcc-15`, `gfortran-15`, `gfortran-mod16`) classifies
+  and why they are not interchangeable, and how two differently-configured
+  builds share one `--prefix`.
+
+### Fixed
+
+- Sized the `fpclassify` failure-report buffer in `test/unit/fuzz.cc` for its
+  longest input; `cpp_fuzz` now builds warning-free.
+- Documentation claimed a default build produces a compiler-tagged
+  `libmultifloatsf-lto-<compiler>.a`. It produces plain `libmultifloatsf.a`,
+  and installs no Fortran archive at all unless
+  `MULTIFLOATSF_INSTALL_PRECOMPILED_MOD=ON` — the default ships the `.f90`
+  source and lets `find_package` compile the module. README.md additionally
+  told consumers to link that filename directly, which fails against a
+  default install.
+- **GCC 12 is auto-detected.** Release binaries have been built for GCC 12
+  all along, but the configure probes looked only for `g++-13`/`14`/`15`, so
+  on a machine whose newest GCC was 12 no compiler was found and
+  `-DCMAKE_CXX_COMPILER` had to be passed by hand. Both probes now fall back
+  to 12, newest-first ordering unchanged. Confirmed by building the library
+  and running the full ctest set (16/16) under gcc-12/g++-12/gfortran-12.
+  The documented requirement now names the floor explicitly instead of only
+  listing the Homebrew macOS versions. The benchmark harness keeps its
+  stricter GCC 13+ requirement — `!GCC$ ATTRIBUTES NOINLINE` is rejected by
+  gfortran 12 — and `benchmark/README.md` now records why.
+- Corrected stale file paths, numeric comments, and API claims across the
+  headers, README, docs, and helper scripts, and removed dead declarations,
+  an unused generated constant, and an unused CMake helper. No behavioral
+  change; verified bit-identical over 233054 dumped values.
+
 ## [0.11.1] — 2026-08-02
 
 Packaging only — no changes to numeric behavior, the ABI, or the public

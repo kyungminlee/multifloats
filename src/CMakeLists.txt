@@ -93,30 +93,10 @@ function(_mf_configure_objects tgt)
             VISIBILITY_INLINES_HIDDEN ON)
     endif()
 
-    # Correctness — IntelLLVM. icpx defaults to -fp-model=fast at -O2+, which
-    # reassociates the DD error-free transformations (2Sum / Fast2Sum / Dekker)
-    # and contracts add-of-mul into FMAs — either corrupts the `lo`
-    # compensation and breaks every DD operation. Unconditional (not gated on
-    # build type): the optimizer rearranges expressions at -O1 too.
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
-        target_compile_options(${tgt} PRIVATE -fp-model=precise)
-    endif()
-
-    # Correctness — GCC/Clang. The default -ffp-contract=fast fuses an
-    # incidental `a*b + c` into a single-rounded FMA on any FMA-capable target.
-    # That happens with NO special flag on AArch64 (FMA is in the base ISA) and
-    # whenever a consumer configures with -march=…/-mfma — silently changing the
-    # rounding the error-free transformations are built around (a future
-    # load-bearing `a*b+c` would be corrupted outright). Pin contraction off; it
-    # comes after any inherited CMAKE_CXX_FLAGS on the command line, so it
-    # neutralizes even -march=native. The explicit std::fma in two_prod is
-    # unaffected (it is an fma by name, still lowered to glibc's ifunc-dispatched
-    # hardware FMA), so no speed is lost — measured equal-or-faster. This is the
-    # GCC/Clang analog of the IntelLLVM -fp-model=precise above, and makes every
-    # build bit-identical to the reference regardless of target ISA.
-    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(${tgt} PRIVATE -ffp-contract=off)
-    endif()
+    # Correctness — strict FP semantics, PUBLIC so consumers compiling the
+    # header-inline error-free transformations get them too. Rationale and
+    # measurements: cmake/FloatingPointSemantics.cmake.
+    multifloats_pin_fp_semantics(${tgt} LANG CXX)
 
     if(NOT MULTIFLOATS_MM_DISPATCH)
         target_compile_definitions(${tgt} PRIVATE MULTIFLOATS_NO_MM_DISPATCH)
@@ -226,6 +206,23 @@ endif()
 # each other. Mirrors the Fortran library's `libmultifloatsf-gfortran-15.a`
 # pattern (see cmake/FortranCompiler.cmake), on a different ABI axis
 # (LTO bytecode here, .mod format there).
+#
+# The two tag vocabularies look near-identical — `gcc-15` here versus
+# `gfortran-15` there — and are deliberately NOT unified. They partition
+# compilers by different equivalence relations:
+#
+#   * This tag names the *bytecode producer*, so it merges front ends that
+#     emit the same IR: LLVMFlang is tagged `clang-<major>` below, because
+#     an LLVM 19 flang and an LLVM 19 clang produce interchangeable bitcode.
+#   * FORTRAN_COMPILER_TAG names the *front end*, because it labels `.mod`
+#     files and module-mangled symbols, which are front-end-specific. There
+#     LLVMFlang is `flang-<major>`, distinct from clang.
+#
+# The Fortran archive carries the stricter front-end tag even for its LTO
+# variant (`libmultifloatsf-lto-gfortran-15.a`) — over-constraining is safe
+# there and required by the .mod locking, whereas applying the same
+# strictness to the C++ archive would split builds that are genuinely
+# interchangeable. Collapsing the two would break one side or the other.
 #
 # The detection snippet is shared between producer (this file, at build
 # time) and consumer (the generated multifloatsConfig.cmake, at

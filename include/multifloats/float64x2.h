@@ -442,7 +442,10 @@ MULTIFLOATS_API float64x2 modulodd(float64x2 a, float64x2 b);
 MULTIFLOATS_API float64x2 fdimdd(float64x2 a, float64x2 b);
 /// @brief Magnitude of `a` with the sign of `b`.
 MULTIFLOATS_API float64x2 copysigndd(float64x2 a, float64x2 b);
-/// @brief Fused multiply-add `a * b + c` with a single rounding.
+/// @brief Multiply-add `a * b + c`. **Not** fused: this is a DD multiply
+///        followed by a DD add, with each step rounded to double-double.
+///        Provided for `cmath` interface parity, not for the extra precision
+///        a hardware `fma` would give.
 MULTIFLOATS_API float64x2 fmadd(float64x2 a, float64x2 b, float64x2 c);
 
 /* Exponential / logarithmic. `expm1dd` / `log1pdd` are the
@@ -832,9 +835,14 @@ MULTIFLOATS_API complex64x2 cexpidd(float64x2 a);
 
 /* ----------------------------------------------------------------------------
  * C23-style `f64x2` aliases. Every libquadmath-style `*dd` entry point above
- * has a strong-symbol alias spelled with the `f64x2` type tag (e.g.
- * `sinf64x2`, `cabsf64x2`). The two names always refer to the same symbol;
- * pick whichever convention you prefer.
+ * also exists under an `f64x2` type-tagged spelling (e.g. `sinf64x2`,
+ * `cabsf64x2`), with identical semantics. "Alias" is the naming convention,
+ * not the link-time mechanism: these are distinct symbols, each a thin
+ * forwarder to its `*dd` counterpart, because Mach-O has no strong symbol
+ * aliases (see src/float64x2/f64x2_aliases.inc). So `&sindd == &sinf64x2` is
+ * false — take addresses of one spelling or the other, not both. At -O2 the
+ * forwarder is a tail call; the call cost is negligible, but it is not zero.
+ * Otherwise pick whichever convention you prefer.
  *   - `dd`     — short, matches double-double literature and libquadmath's
  *                `q` style (e.g. `sindd`, `cabsdd`).
  *   - `f64x2`  — mirrors C23 / glibc's `_Float128` → `f128` suffix
@@ -878,7 +886,7 @@ MULTIFLOATS_API float64x2 modulof64x2(float64x2 a, float64x2 b);
 MULTIFLOATS_API float64x2 fdimf64x2(float64x2 a, float64x2 b);
 /// @brief Magnitude of `a` with the sign of `b`. (`f64x2`-tagged spelling of `copysigndd`)
 MULTIFLOATS_API float64x2 copysignf64x2(float64x2 a, float64x2 b);
-/// @brief Fused multiply-add `a * b + c` with a single rounding. (`f64x2`-tagged spelling of `fmadd`)
+/// @brief Multiply-add `a * b + c`; **not** fused — see `fmadd`. (`f64x2`-tagged spelling of `fmadd`)
 MULTIFLOATS_API float64x2 fmaf64x2(float64x2 a, float64x2 b, float64x2 c);
 /// @brief Base-e exponential, `e**a`. (`f64x2`-tagged spelling of `expdd`)
 MULTIFLOATS_API float64x2 expf64x2(float64x2 a);
@@ -1332,56 +1340,67 @@ inline constexpr float64x2 _negzero_dd() {
   return r;
 }
 
-/// @brief Maximum, propagating NaN and treating +0 as greater than -0 (C23).
-inline constexpr float64x2 fmaximum(float64x2 const &a, float64x2 const &b) {
-  if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
+// Ordering core for the eight entry points below, with both operands
+// already known non-NaN. Holds the ±0 pinning in one place: max(±0) is -0
+// only when both are -0, min(±0) is -0 when either is.
+inline constexpr float64x2 _max_ordered(float64x2 const &a,
+                                        float64x2 const &b) {
   if (a.limbs[0] == 0.0 && b.limbs[0] == 0.0) {
     return (std::signbit(a.limbs[0]) && std::signbit(b.limbs[0]))
                ? _negzero_dd()
                : float64x2();
   }
   return (a < b) ? b : a;
+}
+
+inline constexpr float64x2 _min_ordered(float64x2 const &a,
+                                        float64x2 const &b) {
+  if (a.limbs[0] == 0.0 && b.limbs[0] == 0.0) {
+    return (std::signbit(a.limbs[0]) || std::signbit(b.limbs[0]))
+               ? _negzero_dd()
+               : float64x2();
+  }
+  return (a < b) ? a : b;
+}
+
+// NaN-as-missing-data prologue shared by the four *_num variants: one NaN
+// yields the other operand, two yield NaN. Returns true when `out` holds
+// the answer and the caller should stop.
+inline constexpr bool _nan_num_short(float64x2 const &a, float64x2 const &b,
+                                     float64x2 &out) {
+  bool an = std::isnan(a.limbs[0]), bn = std::isnan(b.limbs[0]);
+  if (an && bn) { out = _nan_dd(); return true; }
+  if (an) { out = b; return true; }
+  if (bn) { out = a; return true; }
+  return false;
+}
+
+/// @brief Maximum, propagating NaN and treating +0 as greater than -0 (C23).
+inline constexpr float64x2 fmaximum(float64x2 const &a, float64x2 const &b) {
+  if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
+  return _max_ordered(a, b);
 }
 
 /// @brief Minimum, propagating NaN and treating -0 as less than +0 (C23).
 inline constexpr float64x2 fminimum(float64x2 const &a, float64x2 const &b) {
   if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
-  if (a.limbs[0] == 0.0 && b.limbs[0] == 0.0) {
-    return (std::signbit(a.limbs[0]) || std::signbit(b.limbs[0]))
-               ? _negzero_dd()
-               : float64x2();
-  }
-  return (a < b) ? a : b;
+  return _min_ordered(a, b);
 }
 
 /// @brief Maximum, ignoring NaN and treating +0 as greater than -0 (C23).
 inline constexpr float64x2 fmaximum_num(float64x2 const &a,
                                          float64x2 const &b) {
-  bool an = std::isnan(a.limbs[0]), bn = std::isnan(b.limbs[0]);
-  if (an && bn) return _nan_dd();
-  if (an) return b;
-  if (bn) return a;
-  if (a.limbs[0] == 0.0 && b.limbs[0] == 0.0) {
-    return (std::signbit(a.limbs[0]) && std::signbit(b.limbs[0]))
-               ? _negzero_dd()
-               : float64x2();
-  }
-  return (a < b) ? b : a;
+  float64x2 r;
+  if (_nan_num_short(a, b, r)) return r;
+  return _max_ordered(a, b);
 }
 
 /// @brief Minimum, ignoring NaN and treating -0 as less than +0 (C23).
 inline constexpr float64x2 fminimum_num(float64x2 const &a,
                                          float64x2 const &b) {
-  bool an = std::isnan(a.limbs[0]), bn = std::isnan(b.limbs[0]);
-  if (an && bn) return _nan_dd();
-  if (an) return b;
-  if (bn) return a;
-  if (a.limbs[0] == 0.0 && b.limbs[0] == 0.0) {
-    return (std::signbit(a.limbs[0]) || std::signbit(b.limbs[0]))
-               ? _negzero_dd()
-               : float64x2();
-  }
-  return (a < b) ? a : b;
+  float64x2 r;
+  if (_nan_num_short(a, b, r)) return r;
+  return _min_ordered(a, b);
 }
 
 // C23 by-magnitude variants: pick by |a| vs |b|; on equal magnitude
@@ -1391,50 +1410,50 @@ inline constexpr float64x2 fminimum_num(float64x2 const &a,
 // limbs flip the magnitude ordering (e.g. a = (-x, +eps), b = (+x, -eps)
 // → |a| > |b| but |a.hi| == |b.hi|).
 
+inline constexpr float64x2 _max_mag_ordered(float64x2 const &a,
+                                            float64x2 const &b) {
+  float64x2 aa = fabs(a), bb = fabs(b);
+  if (aa > bb) return a;
+  if (aa < bb) return b;
+  return _max_ordered(a, b);
+}
+
+inline constexpr float64x2 _min_mag_ordered(float64x2 const &a,
+                                            float64x2 const &b) {
+  float64x2 aa = fabs(a), bb = fabs(b);
+  if (aa < bb) return a;
+  if (aa > bb) return b;
+  return _min_ordered(a, b);
+}
+
 /// @brief Value with the larger magnitude (C23 `fmaximum_mag`).
 inline constexpr float64x2 fmaximum_mag(float64x2 const &a,
                                          float64x2 const &b) {
   if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
-  float64x2 aa = fabs(a), bb = fabs(b);
-  if (aa > bb) return a;
-  if (aa < bb) return b;
-  return fmaximum(a, b);
+  return _max_mag_ordered(a, b);
 }
 
 /// @brief Value with the smaller magnitude (C23 `fminimum_mag`).
 inline constexpr float64x2 fminimum_mag(float64x2 const &a,
                                          float64x2 const &b) {
   if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
-  float64x2 aa = fabs(a), bb = fabs(b);
-  if (aa < bb) return a;
-  if (aa > bb) return b;
-  return fminimum(a, b);
+  return _min_mag_ordered(a, b);
 }
 
 /// @brief Larger-magnitude value, ignoring NaN (C23).
 inline constexpr float64x2 fmaximum_mag_num(float64x2 const &a,
                                              float64x2 const &b) {
-  bool an = std::isnan(a.limbs[0]), bn = std::isnan(b.limbs[0]);
-  if (an && bn) return _nan_dd();
-  if (an) return b;
-  if (bn) return a;
-  float64x2 aa = fabs(a), bb = fabs(b);
-  if (aa > bb) return a;
-  if (aa < bb) return b;
-  return fmaximum(a, b);
+  float64x2 r;
+  if (_nan_num_short(a, b, r)) return r;
+  return _max_mag_ordered(a, b);
 }
 
 /// @brief Smaller-magnitude value, ignoring NaN (C23).
 inline constexpr float64x2 fminimum_mag_num(float64x2 const &a,
                                              float64x2 const &b) {
-  bool an = std::isnan(a.limbs[0]), bn = std::isnan(b.limbs[0]);
-  if (an && bn) return _nan_dd();
-  if (an) return b;
-  if (bn) return a;
-  float64x2 aa = fabs(a), bb = fabs(b);
-  if (aa < bb) return a;
-  if (aa > bb) return b;
-  return fminimum(a, b);
+  float64x2 r;
+  if (_nan_num_short(a, b, r)) return r;
+  return _min_mag_ordered(a, b);
 }
 
 
@@ -1634,9 +1653,12 @@ inline constexpr float64x2 rint(float64x2 const &x) { return nearbyint(x); }
 
 // C23 fromfp / ufromfp / fromfpx / ufromfpx: round x to integer per
 // the requested rounding mode and return as intmax_t / uintmax_t IF
-// it fits in `width` bits; otherwise raise FE_INVALID and return
-// IM_MIN / IM_MAX (the *fp variants raise FE_INEXACT in addition,
-// when the rounding actually moved the value).
+// it fits in `width` bits; otherwise raise FE_INVALID and return an
+// unspecified value. C23 leaves that value unspecified; here it is
+// INTMAX_MIN from fromfp / fromfpx and **0** from ufromfp / ufromfpx —
+// do not test for UINTMAX_MAX. NaN and infinity take the same path.
+// The *fpx variants — not the plain ones — additionally raise FE_INEXACT
+// when the rounding actually moved the value.
 //
 // `rnd` is one of the C23 FP_INT_* rounding-direction macros (NOT the FE_*
 // rounding-environment macros — they have different values):
@@ -1999,10 +2021,12 @@ inline float64x2 nan(const char *tagp) {
 // Basic arithmetic helpers
 // =============================================================================
 
-/// @brief Fused multiply-add `x*y + z` with a single rounding.
+/// @brief Multiply-add `x*y + z`. **Not** fused: the multiply is rounded to
+///        double-double before the add, so this carries two roundings, not
+///        one. Named `fma` for `cmath` interface parity only — it does not
+///        give the extra precision a hardware `fma` would.
 inline constexpr float64x2 fma(float64x2 const &x, float64x2 const &y,
                                float64x2 const &z) {
-  // Not a hardware fma, but provides the cmath interface.
   return x * y + z;
 }
 
@@ -2164,24 +2188,11 @@ inline constexpr float64x2 lerp(float64x2 const &a, float64x2 const &b,
 // and by the header-only helpers (sqrt, trunc, etc.).
 // =============================================================================
 
-// Forward declaration so detail kernels below can use multifloats::sqrt via ADL.
-/// @brief Square root.
-inline constexpr float64x2 sqrt(float64x2 const &x);
-
-namespace detail {
-
-// Polynomial and conversion constants needed by the DD kernels are provided
-// through dd_constants.hh which is included only in the .cc file. The
-// erf/erfc rational-approximation constants also live in the .cc file.
-//
-// horner / neval / deval (DD polynomial evaluators) used to live here as
-// inline definitions but have been moved to src/float64x2/poly.inc,
-// which is pulled into namespace multifloats::detail inside
-// multifloats_math.cc. Every call site lives in that TU, so inlining
-// decisions are unchanged; the public header no longer carries ~250 lines
-// of Estrin switch bodies.
-
-} // namespace detail
+// Nothing of multifloats::detail is declared in this header: the DD kernels'
+// polynomial and conversion constants come from dd_constants.hh, and the
+// horner / neval / deval evaluators live in src/float64x2/poly.inc — both
+// included only by multifloats_math.cc, where every call site is, so
+// inlining decisions are unchanged and the header stays ~250 lines lighter.
 
 // =============================================================================
 // Roots

@@ -61,16 +61,9 @@ inline mp_t to_mp(double x) {
   return mp_t(x);
 }
 
-// Relative error in double, |got - expected| / max(|expected|, tiny).
-// When expected is exact zero we return |got| so a nonzero result is
-// still surfaced (matches test_common.hh::q_rel_err).
-inline double mp_rel_err(mp_t const &got, mp_t const &expected) {
-  if (mpfr::isnan(got) || mpfr::isnan(expected)) return 0.0;
-  mp_t diff = mpfr::abs(got - expected);
-  mp_t mag  = mpfr::abs(expected);
-  if (mag == 0) return diff.toDouble();
-  return (diff / mag).toDouble();
-}
+// No mp_rel_err counterpart to test_common.hh::q_rel_err: the only consumer
+// (fuzz.cc) normalizes by max(|expected|, |input|) rather than |expected|,
+// so it computes its own ratio inline. See the denom_mp block there.
 
 inline bool mp_isnan(mp_t const &v)    { return mpfr::isnan(v); }
 inline bool mp_isfinite(mp_t const &v) { return mpfr::isfinite(v); }

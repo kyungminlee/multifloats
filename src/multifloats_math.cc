@@ -5,28 +5,41 @@
 // `cexpdd → multifloats::exp + multifloats::sincos`) without depending
 // on -flto.
 //
-//   float64x2/exp_log.inc     exp / exp2 / expm1 / log /
-//                                    log2 / log10 / log1p / pow
-//   float64x2/trig.inc        sin / cos / tan / sincos /
-//                                    sinpi / cospi / tanpi +
-//                                    inverse π-scaled helpers
-//   float64x2/hyp.inc         sinh / cosh / tanh / sinhcosh
-//   float64x2/inv_trig.inc    atan / asin / acos / atan2 +
-//                                    asinh / acosh / atanh
-//   float64x2/special.inc     erf / erfc / erfc_scaled /
-//                                    tgamma / lgamma
-//   float64x2/bessel.inc      J0 / J1 / Y0 / Y1 / Jn / Yn
-//   float64x2/matmul.inc      compensated GEMM panels
-//   float64x2/abi.inc         extern "C" scalar wrappers,
-//                                    matmul entry points, comparisons
-//   complex64x2/abi.inc       extern "C" complex DD kernels
+// Every .inc this TU pulls in, in inclusion order. Keep this list in sync
+// with the #includes below — there are 16 directives over 15 distinct
+// files (matmul.inc is included twice, once per dispatch variant).
+//
+//   float64x2/td.inc            triple-double primitive bodies
+//   float64x2/poly.inc          horner / neval / deval evaluators
+//   float64x2/exp_log.inc       exp / exp2 / expm1 / log /
+//                                      log2 / log10 / log1p / pow
+//   float64x2/trig.inc          sin / cos / tan / sincos /
+//                                      sinpi / cospi / tanpi +
+//                                      inverse π-scaled helpers
+//   float64x2/hyp.inc           sinh / cosh / tanh / sinhcosh
+//   float64x2/inv_trig.inc      atan / asin / acos / atan2 +
+//                                      asinh / acosh / atanh
+//   float64x2/td_log_atan2.inc  TD-intermediate log / atan2
+//   float64x2/special.inc       erf / erfc / erfc_scaled /
+//                                      tgamma / lgamma
+//   float64x2/bessel.inc        J0 / J1 / Y0 / Y1 / Jn / Yn
+//   complex64x2/abi_kernels.inc complex Kind-D parity overloads
+//   float64x2/matmul.inc        compensated GEMM panels (×2: mm_scalar,
+//                                      and mm_vec when dispatch is active)
+//   complex64x2/std.inc         std::complex<float64x2> specializations
+//   float64x2/abi.inc           extern "C" scalar wrappers,
+//                                      matmul entry points, comparisons
+//   complex64x2/abi.inc         extern "C" complex DD kernels
+//   float64x2/f64x2_aliases.inc extern "C" f64x2-spelled forwarders
 //
 // Public transcendental kernels live in `namespace multifloats` with
 // matching declarations in multifloats.h. The `extern "C" *dd` shims
 // are thin marshaling wrappers around those same C++ functions — no
 // parallel `_full`-named body. Truly internal helpers (range reducers,
-// polynomial evaluators, triple-double-output variants) stay in anon
-// namespaces inside each .inc file.
+// polynomial evaluators, triple-double-output variants) live in
+// `namespace multifloats::detail`, opened here rather than inside each
+// .inc. The one genuine anonymous namespace is the matmul dispatch block
+// further down, which needs internal linkage per variant.
 
 #include "multifloats.h"
 #include "multifloats_td.hh"
@@ -47,7 +60,8 @@ namespace detail {
 
 // Public kernels — definitions. Matching declarations live in multifloats.h.
 // Internal helpers (range reducers, polynomial Estrin kernels, TD variants)
-// are wrapped in `namespace detail { }` inside each .inc so they don't
+// live in `namespace multifloats::detail`, which is opened around the
+// td.inc / poly.inc block above rather than inside each .inc, so they don't
 // pollute the public `multifloats::` surface. The `using namespace
 // multifloats::detail` below lets same-TU callers reach them without the
 // qualifier.

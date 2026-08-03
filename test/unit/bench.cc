@@ -6,7 +6,7 @@
 // C ABI (not the C++ header-only inline path), so the timings reflect
 // what a real C or Fortran-bind-c caller sees.
 //
-// Precision measurement lives in test/fuzz.cc (compiled with -DUSE_MPFR);
+// Precision measurement lives in test/unit/fuzz.cc (compiled with -DUSE_MPFR);
 // this file is timing-only.
 //
 // The three function families follow a consistent suffix scheme —
@@ -453,10 +453,8 @@ static void report(const char *name, long n_ops, double tq, double tf) {
 // Bessel with fixed integer order n.
 #define BENCH_BESN(LABEL, NAME, N_ORD, REPS, QIN, FIN) \
   BENCH(LABEL, REPS, fx::NAME(N_ORD, QIN[i]), fx::NAME(N_ORD, FIN[i]), QIN, FIN)
-// Complex unary via C ABI: BENCHZ1(exp) → cdd_exp row.
-#define BENCHZ1(STEM) \
-  BENCHZ("cdd_" #STEM, REPS_VERY_SLOW, fx::c##STEM(zq1[i]), fx::c##STEM(zf1[i]), zq1, zf1)
-#define BENCHZ1_FAST(STEM, REPS) \
+// Complex unary via C ABI: BENCHZ1(exp, REPS_TRIG) → cdd_exp row.
+#define BENCHZ1(STEM, REPS) \
   BENCHZ("cdd_" #STEM, REPS, fx::c##STEM(zq1[i]), fx::c##STEM(zf1[i]), zq1, zf1)
 // Complex binary via operator (cadd, csub, cmul, cdiv).
 #define BENCHZ2_OP(STEM, OP) \
@@ -585,28 +583,28 @@ static void bench_complex_arith() {
 }
 
 static void bench_complex_trans() {
-  BENCHZ1_FAST(sqrt, REPS_TRIG);
-  BENCHZ1_FAST(exp,  REPS_TRIG);
-  BENCHZ1_FAST(expm1, REPS_TRIG);
-  BENCHZ1_FAST(log,  REPS_TRIG);
-  BENCHZ1_FAST(log2, REPS_TRIG);
-  BENCHZ1_FAST(log10, REPS_TRIG);
-  BENCHZ1_FAST(log1p, REPS_TRIG);
-  BENCHZ1_FAST(sin,  REPS_TRIG);
-  BENCHZ1_FAST(cos,  REPS_TRIG);
-  BENCHZ1_FAST(tan,  REPS_TRIG);
-  BENCHZ1_FAST(sinpi, REPS_TRIG);
-  BENCHZ1_FAST(cospi, REPS_TRIG);
-  BENCHZ1_FAST(sinh, REPS_TRIG);
-  BENCHZ1_FAST(cosh, REPS_TRIG);
-  BENCHZ1_FAST(tanh, REPS_TRIG);
-  BENCHZ1_FAST(asin, REPS_VERY_SLOW);
-  BENCHZ1_FAST(acos, REPS_VERY_SLOW);
-  BENCHZ1_FAST(atan, REPS_VERY_SLOW);
-  BENCHZ1_FAST(asinh, REPS_VERY_SLOW);
-  BENCHZ1_FAST(acosh, REPS_VERY_SLOW);
-  BENCHZ1_FAST(atanh, REPS_VERY_SLOW);
-  // cpow: binary complex. BENCHZ1_FAST assumes unary, so explicit form.
+  BENCHZ1(sqrt, REPS_TRIG);
+  BENCHZ1(exp,  REPS_TRIG);
+  BENCHZ1(expm1, REPS_TRIG);
+  BENCHZ1(log,  REPS_TRIG);
+  BENCHZ1(log2, REPS_TRIG);
+  BENCHZ1(log10, REPS_TRIG);
+  BENCHZ1(log1p, REPS_TRIG);
+  BENCHZ1(sin,  REPS_TRIG);
+  BENCHZ1(cos,  REPS_TRIG);
+  BENCHZ1(tan,  REPS_TRIG);
+  BENCHZ1(sinpi, REPS_TRIG);
+  BENCHZ1(cospi, REPS_TRIG);
+  BENCHZ1(sinh, REPS_TRIG);
+  BENCHZ1(cosh, REPS_TRIG);
+  BENCHZ1(tanh, REPS_TRIG);
+  BENCHZ1(asin, REPS_VERY_SLOW);
+  BENCHZ1(acos, REPS_VERY_SLOW);
+  BENCHZ1(atan, REPS_VERY_SLOW);
+  BENCHZ1(asinh, REPS_VERY_SLOW);
+  BENCHZ1(acosh, REPS_VERY_SLOW);
+  BENCHZ1(atanh, REPS_VERY_SLOW);
+  // cpow: binary complex. BENCHZ1 assumes unary, so explicit form.
   BENCHZ("cdd_pow", REPS_VERY_SLOW,
          fx::cpow(zq1[i], zq2[i]), fx::cpow(zf1[i], zf2[i]), zq1, zf1);
 }

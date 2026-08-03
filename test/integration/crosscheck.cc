@@ -9,7 +9,7 @@
 // covered by test/abi_equivalence.f90.
 //
 // Strategy: generate a random (q1, q2) pair using the same generator
-// as test/fuzz.cc, project to float64x2 on both sides, and require
+// as test/unit/fuzz.cc, project to float64x2 on both sides, and require
 // bit-for-bit agreement on both limbs. Any mismatch indicates real
 // algorithmic drift between src/ and fsrc/ that libquadmath-only
 // oracles cannot detect (both sides agree to DD precision against qp
@@ -225,8 +225,15 @@ static void print_stats(Stat const *stats, int n) {
     std::printf("  a   = {%a, %a}\n", s.first_a.limbs[0], s.first_a.limbs[1]);
     if (!s.is_unary)
       std::printf("  b   = {%a, %a}\n", s.first_b.limbs[0], s.first_b.limbs[1]);
-    std::printf("  cpp = {%a, %a}\n", s.first_cpp.limbs[0], s.first_cpp.limbs[1]);
-    std::printf("  f   = {%a, %a}\n", s.first_f.limbs[0], s.first_f.limbs[1]);
+    if (s.is_int_return) {
+      // Result slots hold a single integer in .limbs[0]; %a would print it
+      // as a hex float, which is unreadable as a repro.
+      std::printf("  cpp = %ld\n", (long)s.first_cpp.limbs[0]);
+      std::printf("  f   = %ld\n", (long)s.first_f.limbs[0]);
+    } else {
+      std::printf("  cpp = {%a, %a}\n", s.first_cpp.limbs[0], s.first_cpp.limbs[1]);
+      std::printf("  f   = {%a, %a}\n", s.first_f.limbs[0], s.first_f.limbs[1]);
+    }
   }
 }
 
@@ -265,22 +272,28 @@ int main(int argc, char **argv) {
          I_FLOOR, I_CEILING, I_NINT, I_EXPONENT,
          I_SCALE, I_SET_EXP,
          I_N };
+  // Only `name` is given positionally; every other member has a default
+  // member initializer. The flags below are set by index rather than as
+  // trailing initializer clauses — a positional list long enough to reach
+  // them silently converts a stray `true` into `first_a` (float64x2 has a
+  // non-explicit converting constructor from double), which is exactly how
+  // is_unary came to be false on every row.
   Stat stats[I_N] = {
     {"add"}, {"sub"}, {"mul"}, {"div"},
-    {"neg",  0, 0, {}, {}, {}, {}, true},
-    {"abs",  0, 0, {}, {}, {}, {}, true},
-    {"sqrt", 0, 0, {}, {}, {}, {}, true},
-    {"eq"}, {"ne"}, {"lt"},
-    // Integer-return ops. is_unary = true, is_int_return = true.
-    {"floor",    0, 0, {}, {}, {}, {}, true, true},
-    {"ceiling",  0, 0, {}, {}, {}, {}, true, true},
-    {"nint",     0, 0, {}, {}, {}, {}, true, true},
-    {"exponent", 0, 0, {}, {}, {}, {}, true, true},
-    // DD-returning scaling. Treated as unary for reporting (only one DD
-    // input; the int argument is a fixed-per-iteration scalar).
-    {"scale",    0, 0, {}, {}, {}, {}, true},
-    {"set_exp",  0, 0, {}, {}, {}, {}, true},
+    {"neg"}, {"abs"}, {"sqrt"},
+    {"eq"},  {"ne"},  {"lt"},
+    {"floor"}, {"ceiling"}, {"nint"}, {"exponent"},
+    {"scale"}, {"set_exp"},
   };
+  // One DD input, so the reporter must not print a `b` operand. `scale` and
+  // `set_exp` return DD but take only one DD input (the int argument is a
+  // fixed-per-iteration scalar), so they report as unary too.
+  for (int idx : {I_NEG, I_ABS, I_SQRT,
+                  I_FLOOR, I_CEILING, I_NINT, I_EXPONENT,
+                  I_SCALE, I_SET_EXP})
+    stats[idx].is_unary = true;
+  for (int idx : {I_FLOOR, I_CEILING, I_NINT, I_EXPONENT})
+    stats[idx].is_int_return = true;
 
   for (long i = 0; i < iterations; ++i) {
     q_t q1, q2;

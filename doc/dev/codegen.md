@@ -18,7 +18,8 @@ the test suite — so only the constants generator was relocated.
 ## DD constants — `gen_constants.py`
 
 `src/dd_constants.hh` holds the double-double polynomial coefficients and
-conversion constants used by the C++ kernels (`include/multifloats.h`) — each
+conversion constants used by the C++ kernels
+(`include/multifloats/float64x2.h`) — each
 value split into a `(hi, lo)` pair. They are computed at 60 decimal digits
 (`mp.dps = 60`, well above DD's ~32) with [mpmath](https://mpmath.org/), then
 emitted as `inline constexpr` arrays.
@@ -65,7 +66,7 @@ stale checkout could ship. Edit the `.fypp`; the build re-expands.
 
 `fortran_abi_sync` (`scripts/check_fortran_abi_sync.sh`) walks every
 `bind(c, name='*dd*')` declaration in the expanded module and fails if the
-target symbol is missing from `include/multifloats.h`. The check is
+target symbol is missing from `include/multifloats/float64x2.h`. The check is
 intentionally asymmetric — Fortran reimplements the arithmetic natively, so
 the C header stays a superset. When you add a `bind(c)` binding, add the
 matching `MULTIFLOATS_API` entry to the header in the same change.

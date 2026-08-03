@@ -328,9 +328,10 @@ float64x2 pi = float64x2(4.0) * atan(x);
 std::cout << to_string(pi, 32) << "\n";   // scientific, 32 digits
 ```
 
-Link `libmultifloats-lto-<compiler>.a` (C / C++) or
-`libmultifloatsf-lto-<compiler>.a` (Fortran); see the [Building](#building)
-section.
+Use `find_package(multifloats)` / `find_package(multifloatsf)` rather than a
+hard-coded `-l`: the installed archive names carry a compiler tag, and the
+Fortran package is a source distribution by default. See the
+[Building](#building) section.
 
 For complete, buildable versions of the C++ and Fortran snippets above —
 wired up with `find_package()` against an installed package — see
@@ -341,9 +342,10 @@ wired up with `find_package()` against an installed package — see
 Requires:
 - CMake ≥ 3.27
 - A Fortran 2018 compiler with `REAL(KIND=16)` support and a C++17
-  compiler with `__float128` / libquadmath. On macOS this means Homebrew
-  GCC 13/14/15 (Apple Clang and Apple-shipped LLVM Flang are not
-  sufficient). The build pins `g++-15` / `gfortran-15` automatically; pass
+  compiler with `__float128` / libquadmath. In practice GCC **12 or
+  newer** — release binaries are built for GCC 12/13/14/15. On macOS this
+  means Homebrew GCC 13/14/15 (Apple Clang and Apple-shipped LLVM Flang
+  are not sufficient). The build pins `g++-15` / `gfortran-15` automatically; pass
   `-DCMAKE_CXX_COMPILER=...` / `-DCMAKE_Fortran_COMPILER=...` to override.
 - [`fypp`](https://fypp.readthedocs.io/) on `PATH` (the Fortran source is
   generated at configure time).
@@ -361,10 +363,14 @@ A default build produces only the two installable libraries:
   `include/multifloats/float64x2.h`; this static archive holds the
   out-of-line math bodies and the extern "C" `*dd` entry points declared
   in the same header).
-- `libmultifloatsf-<lto|nolto>-<compiler>.a` — the Fortran module library,
-  always compiler-tagged since a `.mod` is version-locked (the compiler tag
-  comes from `cmake/FortranCompiler.cmake`; the generated `.mod` files live
-  under `build/fmod/`).
+- `libmultifloatsf.a` — the Fortran module library. A default install ships
+  the Fortran *source* under `share/multifloatsf/src/` rather than this
+  archive, and `find_package(multifloatsf)` compiles the module with your own
+  compiler — a `.mod` is version-locked, so that sidesteps the compatibility
+  problem entirely. `-DMULTIFLOATSF_INSTALL_PRECOMPILED_MOD=ON` installs a
+  compiler-tagged `libmultifloatsf-<lto|nolto>-<compiler>.a` plus a `.mod`
+  instead (the tag comes from `cmake/FortranCompiler.cmake`; the generated
+  `.mod` files live under `build/fmod/`).
 
 Both targets are exported as a CMake package; consumers should prefer
 `find_package(multifloats)` / `find_package(multifloatsf)` over hard-coded
@@ -382,6 +388,7 @@ options. None of them are pulled in by a default consumer build.
 | `-DMULTIFLOATS_BUILD_BOOST_COMPARE=ON` | OFF  | `boost_dd_fuzz` / `boost_dd_bench` / `bjn_probe` against `boost::multiprecision::cpp_double_double` (fetches Boost ≥ 1.89 via FetchContent). |
 | `-DMULTIFLOATS_USE_LTO=ON/OFF`      | ON      | LTO + fat-LTO objects on the installed archives. When ON, the C++ archive is named `libmultifloats-lto-<compiler>.a` so per-compiler LTO builds can coexist; when OFF, it is the portable compiler-agnostic `libmultifloats-nolto.a`. The generated `multifloatsConfig.cmake` selects the best match at `find_package` time. |
 | `-DMULTIFLOATS_HIDDEN_VISIBILITY=ON/OFF` | ON | Apply `-fvisibility=hidden` + `-fvisibility-inlines-hidden` to the C++ kernels so only the `extern "C" dd_*` ABI is exported. Turn OFF if you need full C++ symbol visibility (debugging, profiling, or re-exporting through a downstream shared library). |
+| `-DMULTIFLOATS_MM_DISPATCH=ON/OFF`  | ON      | Compile the matmul kernels twice — a portable baseline plus an AVX2+FMA copy that vectorizes to packed `vfmadd…pd` — and pick one by CPUID at runtime, so one binary uses packed FMA where the CPU has it and runs anywhere otherwise. Effective only on x86-64 GCC (only GCC's vectorizer packs this loop); a no-op on Clang/icx, AArch64, and Apple. Turn OFF for a single baseline build with no runtime branch. |
 | `-DMULTIFLOATS_BUILD_SHARED=ON`     | OFF     | Also build a versioned shared library (`libmultifloats.so.N` / `libmultifloats.N.dylib`) from the same objects as the static archive — installed with the usual soname + dev symlinks, `SOVERSION` tracking `MULTIFLOATS_ABI_VERSION`, ELF-hardened (full RELRO + `BIND_NOW`, `--no-undefined`). With hidden visibility (default) its dynamic symbol table exports only the `extern "C"` C ABI — for direct `-lmultifloats` / `dlopen` consumers; `find_package` still routes to the static archive. The release ships one prebuilt shared object per platform. |
 | `-DMULTIFLOATSF_INSTALL_PRECOMPILED_MOD=ON` | OFF | Additionally install a compiler-tagged precompiled `.mod` + tagged Fortran archive. The default ships the fypp-expanded `.f90` source under `<prefix>/share/multifloatsf/src/` and lets consumers compile the module with their own Fortran compiler at `find_package` time, sidestepping `.mod` format incompatibilities. |
 
@@ -404,12 +411,12 @@ ctest --test-dir build --output-on-failure
 | `precision_fortran`        | Fortran  | Targeted vs-quad precision checks for constructors, assignments, every arithmetic and reduction op, and edge-case sweeps (signed zero, infinities, NaN propagation, subnormal/huge boundary, ULP boundary, dim/mask/back reduction variants). |
 | `fuzz_fortran`             | Fortran  | 1M random pairs through every public function for which random real input is meaningful. Adversarial input strategies cover subnormals, near-cancellation, overflow boundary, and non-finite limbs. Prints a per-op `(max_rel, mean_rel, count)` precision report at the end. |
 | `precision_fortran_unit`   | Fortran  | Hand-written assertions for arithmetic, signed zero, NaN/Inf propagation, classification, math intrinsics, and rounding. |
-| `precision_abi_equivalence`| Fortran  | Cross-checks the three DD entry paths (native Fortran ops / C wrapper via `multifloats.h` / hand-written `bind(c)` reimpl in `test/dd_bindc.f90`) produce bit-identical results. |
-| `precision_cpp`            | C++      | Targeted vs-`__float128` precision checks for `include/multifloats.h`. |
+| `precision_abi_equivalence`| Fortran  | `test/integration/abi_equivalence.f90`: cross-checks that the Fortran-native path and the C-ABI path (via the shared `bind(c)` mirror in `test/support/c_abi_bindings.f90`) agree — hi limb bit-exact, lo limb within 4 dp ULPs for the compensated ops and bit-exact for the rest. |
+| `precision_cpp`            | C++      | Targeted vs-`__float128` precision checks for the C++ header path. |
 | `fuzz_cpp`                 | C++      | C++ fuzz with the same precision-report machinery as the Fortran fuzz. |
 | `fuzz_cpp_determinism` / `fuzz_fortran_determinism` | shell | Diff two runs of the fuzz binaries to catch non-deterministic state. |
 | `dd_constants_up_to_date`  | Python   | Re-runs `codegen/gen_constants.py --check` to detect drift between `src/dd_constants.hh` and the generator. |
-| `fortran_abi_sync`         | shell    | `scripts/check_fortran_abi_sync.sh`: every `bind(c, name=*dd*)` in the generated Fortran module must match a `MULTIFLOATS_API` entry in `multifloats.h`. |
+| `fortran_abi_sync`         | shell    | `scripts/check_fortran_abi_sync.sh`: every `bind(c, name=*dd*)` in the generated Fortran module must match a `MULTIFLOATS_API` entry in `include/multifloats/float64x2.h`. |
 
 ### Optional: MPFR-based 3-way precision test
 

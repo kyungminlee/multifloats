@@ -2,7 +2,7 @@
 """Generate DD (double-double) polynomial coefficients for multifloats.
 
 Single source of truth for the polynomial and conversion constants
-used by include/multifloats.h (C++) — the Fortran module no longer pulls
+used by include/multifloats/float64x2.h (C++) — the Fortran module no longer pulls
 any generated constants (its DD_* named constants are defined directly
 via the DD_CONST macro in fsrc/multifloats.fypp).
 
@@ -1405,7 +1405,9 @@ def collect_all():
            mpf('-7.3804295108687225274343927948483016310862e-02'),
            'Y0 small-x constant')
     scalar_td('pi_quarter', pi / 4, 'pi/4')
-    scalar('three_pi_quarter', 3 * pi / 4, '3*pi/4')
+    # No 3*pi/4 constant: bessel_hankel_phase never forms the angle x - 3pi/4.
+    # It applies the exact identities sin(x - 3pi/4) = -(sin x + cos x)/sqrt(2),
+    # cos(x - 3pi/4) = (sin x - cos x)/sqrt(2), so inv_sqrt2 is all it needs.
 
     j0_path = os.path.join(PROJECT_DIR, 'extern', 'libquadmath', 'math',
                            'j0q.c')

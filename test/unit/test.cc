@@ -1460,7 +1460,7 @@ static void test_atan_cutover(Stats &stats) {
 // chosen so the qp-exact operation fits inside qp's 113-bit significand
 // — under that constraint, sum-preserving primitives (td_add_double,
 // td_add_dd, …) must match bit-exactly; td_mul_td is allowed qp-ulp
-// rounding on the final-limb absorb. See doc/dev/TRIPLE_DOUBLE.md §3.
+// rounding on the final-limb absorb. See doc/dev/triple-double.md §3.
 
 // Exact DD → qp: (q_t)(h) + (q_t)(m) + (q_t)(l) is exact when the limb
 // span stays below 113 bits. Normalized TDs from our producers span at

@@ -8,7 +8,7 @@ float64x2 sinh(float64x2 const &x) {
     return r;
   }
   if (std::abs(x.limbs[0]) < 0.5) {
-    // 13-term Taylor: x * (1 + x²/6 + x⁴/120 + ... + x²²/23!).
+    // 13-term Taylor: x * (1 + x²/6 + x⁴/120 + ... + x²⁴/25!).
     // 13 coefs → degree 12 → Estrin case in neval. Cutoff at |x|<0.5
     // bypasses the (e^x − e^-x) cancellation that costs ~3 ulp_dd.
     return x * neval(x * x, sinh_taylor_hi, sinh_taylor_lo, 12);
