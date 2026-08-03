@@ -76,6 +76,16 @@ targets changes the low limb they compute from the header-inline operators.
   source and lets `find_package` compile the module. README.md additionally
   told consumers to link that filename directly, which fails against a
   default install.
+- **GCC 12 is auto-detected.** Release binaries have been built for GCC 12
+  all along, but the configure probes looked only for `g++-13`/`14`/`15`, so
+  on a machine whose newest GCC was 12 no compiler was found and
+  `-DCMAKE_CXX_COMPILER` had to be passed by hand. Both probes now fall back
+  to 12, newest-first ordering unchanged. Confirmed by building the library
+  and running the full ctest set (16/16) under gcc-12/g++-12/gfortran-12.
+  The documented requirement now names the floor explicitly instead of only
+  listing the Homebrew macOS versions. The benchmark harness keeps its
+  stricter GCC 13+ requirement — `!GCC$ ATTRIBUTES NOINLINE` is rejected by
+  gfortran 12 — and `benchmark/README.md` now records why.
 - Corrected stale file paths, numeric comments, and API claims across the
   headers, README, docs, and helper scripts, and removed dead declarations,
   an unused generated constant, and an unused CMake helper. No behavioral
