@@ -928,7 +928,10 @@ static void fuzz_fp_properties(mf::float64x2 const &f1,
     else qp_cls = FP_NORMAL;  // qp subnormals don't appear in our distribution
     // DD says SUBNORMAL when |hi| < 2^-1022 — those samples skip this check.
     if (dd_cls != FP_SUBNORMAL && dd_cls != qp_cls) {
-      char buf[64];
+      // 128, not 64: qstr() returns up to 63 chars, which the two %d and the
+      // literal push past a 64-byte buffer. Matches the sizing of the other
+      // qstr-bearing report buffers in this file.
+      char buf[128];
       std::snprintf(buf, sizeof(buf),
                     "dd_cls=%d qp_cls=%d  (q1=%s)", dd_cls, qp_cls, qstr(q1));
       report_fail("fpclassify", buf);
