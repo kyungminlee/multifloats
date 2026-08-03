@@ -38,6 +38,13 @@ targets changes the low limb they compute from the header-inline operators.
   compiler-id branches. They now come from one definition,
   `cmake/FloatingPointSemantics.cmake`.
 
+- **The test tree moved to `test/CMakeLists.txt`.** The root `CMakeLists.txt`
+  was 506 lines, ~300 of them test and benchmark scaffolding that is neither
+  installed nor exported; it is now 171. Same 16 ctests, same names, and
+  executables still land in the build root, so the `build/cpp_fuzz` /
+  `build/cpp_bench` invocations in the docs and in
+  `scripts/build_op_matrix.py` are unaffected.
+
 ### Added
 
 - **`MULTIFLOATS_PIN_FP_SEMANTICS`** (default `ON`). `OFF` attaches no FP
@@ -51,10 +58,24 @@ targets changes the low limb they compute from the header-inline operators.
   result hashes. Nothing else in the suite would catch the pinning being
   dropped, because baseline x86-64 has no FMA to fuse into.
 
+- **`doc/dev/artifacts.md`** — one manifest for what the build produces: the
+  four axes (LTO, shared library, precompiled Fortran module, compiler
+  identity), the archive and targets-file naming matrix, what each of the
+  three compiler tags (`gcc-15`, `gfortran-15`, `gfortran-mod16`) classifies
+  and why they are not interchangeable, and how two differently-configured
+  builds share one `--prefix`.
+
 ### Fixed
 
 - Sized the `fpclassify` failure-report buffer in `test/unit/fuzz.cc` for its
   longest input; `cpp_fuzz` now builds warning-free.
+- Documentation claimed a default build produces a compiler-tagged
+  `libmultifloatsf-lto-<compiler>.a`. It produces plain `libmultifloatsf.a`,
+  and installs no Fortran archive at all unless
+  `MULTIFLOATSF_INSTALL_PRECOMPILED_MOD=ON` — the default ships the `.f90`
+  source and lets `find_package` compile the module. README.md additionally
+  told consumers to link that filename directly, which fails against a
+  default install.
 - Corrected stale file paths, numeric comments, and API claims across the
   headers, README, docs, and helper scripts, and removed dead declarations,
   an unused generated constant, and an unused CMake helper. No behavioral
