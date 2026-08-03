@@ -13,8 +13,9 @@ Semantic versioning ([semver](https://semver.org/)). Two independent axes:
   no version string in `CMakeLists.txt` or any header.
 - **ABI version** is `#define MULTIFLOATS_ABI_VERSION` in
   `include/multifloats/float64x2.h`. It is the single source of truth for the
-  shared library `SOVERSION` (parsed at configure time in `CMakeLists.txt` and
-  `src/CMakeLists.txt`). Bump it **only** on a breaking C-ABI change — a new
+  shared library `SOVERSION` (parsed at configure time in the top-level
+  `CMakeLists.txt`, which both `src/` and `fsrc/` inherit it from). Bump it
+  **only** on a breaking C-ABI change — a new
   release version does not imply a new ABI version.
 
 Pick the bump by what changed: build/CI/packaging only → PATCH; new
