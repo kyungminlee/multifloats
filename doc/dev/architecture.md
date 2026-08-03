@@ -35,8 +35,10 @@ produces wrong answers or ships with the wrong ABI tag.
   rejected because it would refuse valid conforming builds; the real
   risk is `-ffast-math`, which is what we guard.
 - **`SOVERSION` is derived from `MULTIFLOATS_ABI_VERSION`.**
-  `src/CMakeLists.txt` greps the constant out of `include/multifloats.h`
-  at configure time and drives both `VERSION` and `SOVERSION`. Bump
+  The top-level `CMakeLists.txt` greps the constant out of
+  `include/multifloats/float64x2.h` at configure time — at the top level, so
+  that both the `src/` and `fsrc/` subprojects inherit it — and it drives
+  both `VERSION` and `SOVERSION`. Bump
   the header; the CMake side follows. Manual `set(SOVERSION …)` edits
   are a bug.
 - **Public symbols are the ones marked `MULTIFLOATS_API`.** ctest

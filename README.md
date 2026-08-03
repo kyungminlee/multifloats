@@ -328,9 +328,10 @@ float64x2 pi = float64x2(4.0) * atan(x);
 std::cout << to_string(pi, 32) << "\n";   // scientific, 32 digits
 ```
 
-Link `libmultifloats-lto-<compiler>.a` (C / C++) or
-`libmultifloatsf-lto-<compiler>.a` (Fortran); see the [Building](#building)
-section.
+Use `find_package(multifloats)` / `find_package(multifloatsf)` rather than a
+hard-coded `-l`: the installed archive names carry a compiler tag, and the
+Fortran package is a source distribution by default. See the
+[Building](#building) section.
 
 For complete, buildable versions of the C++ and Fortran snippets above —
 wired up with `find_package()` against an installed package — see
@@ -361,10 +362,14 @@ A default build produces only the two installable libraries:
   `include/multifloats/float64x2.h`; this static archive holds the
   out-of-line math bodies and the extern "C" `*dd` entry points declared
   in the same header).
-- `libmultifloatsf-<lto|nolto>-<compiler>.a` — the Fortran module library,
-  always compiler-tagged since a `.mod` is version-locked (the compiler tag
-  comes from `cmake/FortranCompiler.cmake`; the generated `.mod` files live
-  under `build/fmod/`).
+- `libmultifloatsf.a` — the Fortran module library. A default install ships
+  the Fortran *source* under `share/multifloatsf/src/` rather than this
+  archive, and `find_package(multifloatsf)` compiles the module with your own
+  compiler — a `.mod` is version-locked, so that sidesteps the compatibility
+  problem entirely. `-DMULTIFLOATSF_INSTALL_PRECOMPILED_MOD=ON` installs a
+  compiler-tagged `libmultifloatsf-<lto|nolto>-<compiler>.a` plus a `.mod`
+  instead (the tag comes from `cmake/FortranCompiler.cmake`; the generated
+  `.mod` files live under `build/fmod/`).
 
 Both targets are exported as a CMake package; consumers should prefer
 `find_package(multifloats)` / `find_package(multifloatsf)` over hard-coded

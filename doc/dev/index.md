@@ -17,6 +17,9 @@ it). The user-facing manual is in [`doc/user/`](../user/index.md).
 
 ## Internals & reference
 
+- [`artifacts.md`](artifacts.md) — what the build produces and installs: the
+  four build axes, the archive/targets-file naming matrix, what the three
+  compiler tags each classify, and how two builds share one prefix.
 - [`architecture.md`](architecture.md) — internal design and module map: the
   load-bearing invariants, supported argument ranges, the verified precision
   envelope, designs measured and rejected, pitfalls, and code landmarks.
@@ -47,6 +50,7 @@ test
 debugging
 benchmark
 release
+artifacts
 architecture
 triple-double
 math-gaps

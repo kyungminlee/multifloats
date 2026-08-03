@@ -7,11 +7,13 @@ cmake -B build -S .
 cmake --build build
 ```
 
-A default build produces the two installable libraries
-(`libmultifloats-lto-<compiler>.a` and `libmultifloatsf-lto-<compiler>.a`;
-LTO is on by default). Tests, benchmarks, and comparison harnesses are opt-in
-and are **not** pulled into a default build — enable them via the
-[configure options](configure.md#cmake-options).
+A default build produces the two libraries: `libmultifloats-lto-<compiler>.a`
+(LTO is on by default) and `libmultifloatsf.a`. Only the first is installed —
+the Fortran archive gains its compiler tag and an install rule only under
+`-DMULTIFLOATSF_INSTALL_PRECOMPILED_MOD=ON`; see
+[Artifacts](artifacts.md) for the full naming matrix. Tests, benchmarks, and
+comparison harnesses are opt-in and are **not** pulled into a default build —
+enable them via the [configure options](configure.md#cmake-options).
 
 ## Codegen runs first
 

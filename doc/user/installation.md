@@ -27,8 +27,13 @@ A default build produces only the two installable libraries:
   the default; the portable non-LTO build is `libmultifloats-nolto.a`). The
   API is header-only via `include/multifloats/float64x2.h`; this archive holds
   the out-of-line math bodies and the `extern "C"` `*dd` entry points.
-- **`libmultifloatsf-<lto|nolto>-<compiler>.a`** — the Fortran module library
-  (always compiler-tagged, since a Fortran `.mod` is version-locked).
+- **`libmultifloatsf.a`** — the Fortran module library. A default install does
+  not ship it: it installs the Fortran **source** instead, under
+  `share/multifloatsf/src/`, and `find_package(multifloatsf)` compiles the
+  module with your compiler. With
+  `-DMULTIFLOATSF_INSTALL_PRECOMPILED_MOD=ON` the archive is installed as
+  `libmultifloatsf-<lto|nolto>-<compiler>.a` — always compiler-tagged, since a
+  Fortran `.mod` is version-locked.
 
 Everything else — tests, benchmarks, MPFR / Boost comparison harnesses — is
 opt-in and is **not** pulled into a default consumer build.
