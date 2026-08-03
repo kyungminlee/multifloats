@@ -111,8 +111,25 @@ set(FORTRAN_MOD_VERSION "unknown")
 if(FORTRAN_COMPILER_FAMILY STREQUAL "gfortran")
   # GCC major version -> MOD_VERSION
   # GCC < 4.4: unversioned .mod format (unsupported)
+  #
+  # The ladder is closed at the top on purpose. An open-ended
+  # `VERSION_GREATER_EQUAL 15` arm would assert mod format 16 for every
+  # GCC major that ever ships, and the first one that bumps the format
+  # would silently install its .mod files into the gfortran-mod16
+  # directory alongside incompatible ones — the consumer then fails deep
+  # inside its own compile with an unreadable-module error. Falling
+  # through to "unknown" instead tags by full compiler version, so a
+  # newer GCC simply finds no matching prebuilt and takes the
+  # source-build fallback. Raise _FC_GFORTRAN_MAX_KNOWN (and add an arm
+  # if the format changed) once a new GCC's .mod version is verified.
+  set(_FC_GFORTRAN_MAX_KNOWN 15)
   string(REGEX MATCH "^([0-9]+)" _fc_gcc_major "${FORTRAN_COMPILER_VERSION}")
-  if(_fc_gcc_major VERSION_GREATER_EQUAL 15)
+  if(_fc_gcc_major VERSION_GREATER _FC_GFORTRAN_MAX_KNOWN)
+    message(STATUS
+      "FortranCompiler: gfortran ${_fc_gcc_major} is newer than the last "
+      "verified .mod mapping (${_FC_GFORTRAN_MAX_KNOWN}); tagging modules by "
+      "full compiler version instead of a mod-format tag.")
+  elseif(_fc_gcc_major VERSION_GREATER_EQUAL 15)
     set(FORTRAN_MOD_VERSION "16")
   elseif(_fc_gcc_major VERSION_GREATER_EQUAL 8)
     set(FORTRAN_MOD_VERSION "15")
@@ -138,8 +155,16 @@ if(FORTRAN_COMPILER_FAMILY STREQUAL "gfortran")
     unset(_fc_gcc_4minor)
   endif()
   unset(_fc_gcc_major)
+  unset(_FC_GFORTRAN_MAX_KNOWN)
 
 elseif(CMAKE_Fortran_COMPILER_ID STREQUAL "Intel")
+  # Note: unlike the gfortran ladder above, the two Intel ladders are left
+  # open-ended at the top. They carry the same risk in principle, but ifort
+  # is discontinued (no future release can invalidate its top arm) and ifx
+  # has held mod format 13 across the whole year-based oneAPI line, so
+  # closing it would force a source rebuild on every current release for a
+  # hazard that has not materialized. Revisit if ifx ever bumps the format.
+  #
   # Classic ifort versioning
   # Version numbering jumped from 19.x to 2021.x (year-based oneAPI scheme).
   # All versions 18.x through 2021.x compare correctly with VERSION_GREATER_EQUAL
