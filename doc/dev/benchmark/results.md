@@ -38,7 +38,7 @@ ulp ≈ 2⁻¹¹² ≈ 1.93e-34).
 ## Operations
 
 `scope` records which language surface the op is exposed through
-(`C` = `include/multifloats.h`, `Fortran` = `fsrc/multifloats.fypp`,
+(`C` = `include/multifloats/float64x2.h`, `Fortran` = `fsrc/multifloats.fypp`,
 `both` = both). The speedup column is `C-ABI × / Fortran-elemental ×`
 (`qp_time / dd_time`); a `—` on one side means the op is not exposed
 through that surface. The Fortran side is typically ~1.5× lower than

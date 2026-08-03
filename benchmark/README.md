@@ -148,7 +148,7 @@ surfaces in the rendered table as `—`.
 ## Adjusting what appears in the tables
 
 Edit [`ops.py`](ops.py). Two `Section` lists feed the renderer:
-`C_SECTIONS` (C ABI surface from `include/multifloats.h`) and
+`C_SECTIONS` (C ABI surface from `include/multifloats/float64x2.h`) and
 `FORTRAN_SECTIONS` (elemental wrappers from `fsrc/multifloats.fypp`).
 `unified_rows()` merges entries that share a `bench_key` into one row
 (scope `both`); ops with no counterpart on the other side stay separate

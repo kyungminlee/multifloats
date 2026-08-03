@@ -194,7 +194,7 @@ FORTRAN_SECTIONS: list[Section] = [
 # ---------------------------------------------------------------------------
 # C: C ABI (sindd / cdd_muldd / j0dd / ...) vs __float128
 #
-# Scope: every function exported from include/multifloats.h. Shared ops
+# Scope: every function exported from include/multifloats/float64x2.h. Shared ops
 # (sin, cdd_mul, \u2026) appear in both C_SECTIONS and FORTRAN_SECTIONS so
 # the Fortran-elemental ABI overhead is visible per-op; their metadata is
 # declared once in FORTRAN_SECTIONS and mirrored here via ``_shared()`` so
