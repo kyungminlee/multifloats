@@ -104,40 +104,41 @@ inline void pi_times_dd_td(float64x2 const &b, float64x2 &pib_dd, double &pib_lo
   pib_lo = t.limbs[2];
 }
 
-// sin(π·z) = sin(π·a) cosh(π·b) + i cos(π·a) sinh(π·b).
-std::complex<float64x2> sinpi(std::complex<float64x2> const &z) {
+// Shared front half of complex sinpi/cospi: sin(π·a), cos(π·a) for the real
+// part and sinh(π·b), cosh(π·b) for the imaginary part. Both functions need
+// all four; they differ only in how they combine them.
+inline void cpi_parts(std::complex<float64x2> const &z,
+                      float64x2 &s, float64x2 &c,
+                      float64x2 &sh, float64x2 &ch) {
   float64x2 a = z.real(), b = z.imag();
-  float64x2 s = sinpi(a);
-  float64x2 c = cospi(a);
+  s = sinpi(a);
+  c = cospi(a);
   float64x2 pib_dd; double pib_lo;
   pi_times_dd_td(b, pib_dd, pib_lo);
-  float64x2 sh, ch;
-  sinhcosh(pib_dd, sh, ch);
+  float64x2 sh0, ch0;
+  sinhcosh(pib_dd, sh0, ch0);
   // Linear correction for the bits beyond DD: sinh(x+ε) ≈ sinh + cosh·ε,
   // cosh(x+ε) ≈ cosh + sinh·ε. ε = pib_lo is small enough that higher-order
   // terms are below DD precision. Skip when sh/ch saturate (|π·b| > ~710):
   // inf·finite (still inf) is harmless but inf·0 = NaN poisons the answer.
-  float64x2 sh_new = sh, ch_new = ch;
-  if (std::isfinite(ch.limbs[0]) && std::isfinite(sh.limbs[0])) {
-    sh_new = sh + ch * float64x2(pib_lo);
-    ch_new = ch + sh * float64x2(pib_lo);
+  sh = sh0;
+  ch = ch0;
+  if (std::isfinite(ch0.limbs[0]) && std::isfinite(sh0.limbs[0])) {
+    sh = sh0 + ch0 * float64x2(pib_lo);
+    ch = ch0 + sh0 * float64x2(pib_lo);
   }
-  return {s * ch_new, c * sh_new};
+}
+
+// sin(π·z) = sin(π·a) cosh(π·b) + i cos(π·a) sinh(π·b).
+std::complex<float64x2> sinpi(std::complex<float64x2> const &z) {
+  float64x2 s, c, sh, ch;
+  cpi_parts(z, s, c, sh, ch);
+  return {s * ch, c * sh};
 }
 
 // cos(π·z) = cos(π·a) cosh(π·b) − i sin(π·a) sinh(π·b).
 std::complex<float64x2> cospi(std::complex<float64x2> const &z) {
-  float64x2 a = z.real(), b = z.imag();
-  float64x2 s = sinpi(a);
-  float64x2 c = cospi(a);
-  float64x2 pib_dd; double pib_lo;
-  pi_times_dd_td(b, pib_dd, pib_lo);
-  float64x2 sh, ch;
-  sinhcosh(pib_dd, sh, ch);
-  float64x2 sh_new = sh, ch_new = ch;
-  if (std::isfinite(ch.limbs[0]) && std::isfinite(sh.limbs[0])) {
-    sh_new = sh + ch * float64x2(pib_lo);
-    ch_new = ch + sh * float64x2(pib_lo);
-  }
-  return {c * ch_new, -(s * sh_new)};
+  float64x2 s, c, sh, ch;
+  cpi_parts(z, s, c, sh, ch);
+  return {c * ch, -(s * sh)};
 }

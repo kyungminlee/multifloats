@@ -93,30 +93,10 @@ function(_mf_configure_objects tgt)
             VISIBILITY_INLINES_HIDDEN ON)
     endif()
 
-    # Correctness — IntelLLVM. icpx defaults to -fp-model=fast at -O2+, which
-    # reassociates the DD error-free transformations (2Sum / Fast2Sum / Dekker)
-    # and contracts add-of-mul into FMAs — either corrupts the `lo`
-    # compensation and breaks every DD operation. Unconditional (not gated on
-    # build type): the optimizer rearranges expressions at -O1 too.
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
-        target_compile_options(${tgt} PRIVATE -fp-model=precise)
-    endif()
-
-    # Correctness — GCC/Clang. The default -ffp-contract=fast fuses an
-    # incidental `a*b + c` into a single-rounded FMA on any FMA-capable target.
-    # That happens with NO special flag on AArch64 (FMA is in the base ISA) and
-    # whenever a consumer configures with -march=…/-mfma — silently changing the
-    # rounding the error-free transformations are built around (a future
-    # load-bearing `a*b+c` would be corrupted outright). Pin contraction off; it
-    # comes after any inherited CMAKE_CXX_FLAGS on the command line, so it
-    # neutralizes even -march=native. The explicit std::fma in two_prod is
-    # unaffected (it is an fma by name, still lowered to glibc's ifunc-dispatched
-    # hardware FMA), so no speed is lost — measured equal-or-faster. This is the
-    # GCC/Clang analog of the IntelLLVM -fp-model=precise above, and makes every
-    # build bit-identical to the reference regardless of target ISA.
-    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(${tgt} PRIVATE -ffp-contract=off)
-    endif()
+    # Correctness — strict FP semantics, PUBLIC so consumers compiling the
+    # header-inline error-free transformations get them too. Rationale and
+    # measurements: cmake/FloatingPointSemantics.cmake.
+    multifloats_pin_fp_semantics(${tgt} LANG CXX)
 
     if(NOT MULTIFLOATS_MM_DISPATCH)
         target_compile_definitions(${tgt} PRIVATE MULTIFLOATS_NO_MM_DISPATCH)

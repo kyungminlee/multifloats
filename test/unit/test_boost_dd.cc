@@ -1,5 +1,5 @@
 // Precision fuzz for boost::multiprecision::cpp_double_double, using the
-// same __float128 (libquadmath) oracle as test/fuzz.cc. The point is to put
+// same __float128 (libquadmath) oracle as test/unit/fuzz.cc. The point is to put
 // boost's DD backend on the same scale as the multifloats kernels so the
 // two `[*_fuzz] precision report` tables can be diffed side-by-side.
 //
@@ -219,7 +219,7 @@ int main(int argc, char **argv) {
   long iterations = 1000000;
   // Match cpp_fuzz default (42) so a no-arg run of either binary draws the
   // same input sequence — important for diffing precision rows. See
-  // doc/dev/BOOST_COMPARISON.md "Sampling-variance correction".
+  // doc/dev/boost-comparison.md "Sampling-variance correction".
   uint64_t seed = 42ULL;
   if (argc > 1) iterations = std::atol(argv[1]);
   if (argc > 2) seed = std::strtoull(argv[2], nullptr, 0);

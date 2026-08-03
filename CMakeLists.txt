@@ -70,6 +70,11 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 find_program(FYPP_EXECUTABLE fypp REQUIRED)
 
+# The floating-point contract the DD error-free transformations require.
+# Included here rather than in src/ and fsrc/ separately so both language
+# surfaces are pinned from one definition.
+include(FloatingPointSemantics)
+
 # Source-only ctests (no compiled executable). Both check that committed
 # generated artifacts (dd_constants.hh, the Fortran ABI module) haven't
 # drifted from their generators. Gated on BUILD_TESTING so downstream
@@ -98,8 +103,10 @@ if(BUILD_TESTING)
     endif()
 
     # Fortran <-> C ABI sync: every `bind(c, name=*dd*)` declaration in the
-    # generated Fortran module must match a MULTIFLOATS_API entry in
-    # multifloats.h. See scripts/check_fortran_abi_sync.sh for the rule and
+    # generated Fortran module must match a MULTIFLOATS_API entry in the
+    # public header include/multifloats/float64x2.h — which is what gets
+    # passed below; include/multifloats.h is only a forwarding shim and
+    # declares nothing. See scripts/check_fortran_abi_sync.sh for the rule and
     # the (intentional) asymmetry — the C header is a superset because
     # Fortran reimplements basic arithmetic natively.
     add_test(NAME fortran_abi_sync

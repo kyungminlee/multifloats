@@ -43,7 +43,7 @@ complex64x2 csubdd(complex64x2 a, complex64x2 b) {
 // shed cancellation bits below DD precision, so re-run that component
 // through `dd_cross_diff` to recover the full DD answer. The detector
 // also fires on the classic exact-zero witness a = (1, ε), b = (-1, ε)
-// pinned by `test_complex_mul_cancellation` in test/test.cc: Re sees
+// pinned by `test_complex_mul_cancellation` in test/unit/test.cc: Re sees
 // no cancellation so the cheap path keeps the full-DD -1 - ε²; Im
 // hi-limbs cancel exactly, the compensated path returns exact 0.
 //
@@ -122,36 +122,31 @@ complex64x2 cdivdd(complex64x2 a, complex64x2 b) {
   double max_a = std::fabs(ar.limbs[0]) > std::fabs(ai.limbs[0])
                      ? std::fabs(ar.limbs[0])
                      : std::fabs(ai.limbs[0]);
-  float64x2 res_re, res_im;
-  if (max_b < 1e150 && max_b > 1e-150 && max_a < 1e150) {
-    float64x2 denom = br * br + bi * bi;
-    float64x2 num_re = dd_cross_diff(ar, br, -ai, bi);  // ar·br + ai·bi, compensated
-    float64x2 num_im = dd_cross_diff(ai, br, ar, bi);
-    res_re = num_re / denom;
-    res_im = num_im / denom;
-  } else {
+  // Only the pre-scaling differs between the two paths, so scale (or not)
+  // first and run the compensated formula once. e == 0 means "fast path",
+  // and the unscale below is then a no-op.
+  int e = 0;
+  if (!(max_b < 1e150 && max_b > 1e-150 && max_a < 1e150) &&
+      max_b > 0.0 && std::isfinite(max_b)) {
     // Slow path: scale b by an exact power of 2 so |max element| ∈ [0.5, 1)
     // and br²+bi² is bounded by 2. Power-of-2 scaling preserves all DD limbs
     // exactly; we unscale the result by the same power at the end.
-    int e = 0;
-    if (max_b > 0.0 && std::isfinite(max_b)) {
-      std::frexp(max_b, &e);
-      br = float64x2(std::ldexp(br.limbs[0], -e),
-                     std::ldexp(br.limbs[1], -e));
-      bi = float64x2(std::ldexp(bi.limbs[0], -e),
-                     std::ldexp(bi.limbs[1], -e));
-    }
-    float64x2 denom = br * br + bi * bi;
-    float64x2 num_re = dd_cross_diff(ar, br, -ai, bi);  // ar·br + ai·bi, compensated
-    float64x2 num_im = dd_cross_diff(ai, br, ar, bi);
-    res_re = num_re / denom;
-    res_im = num_im / denom;
-    if (e != 0) {
-      res_re = float64x2(std::ldexp(res_re.limbs[0], -e),
-                         std::ldexp(res_re.limbs[1], -e));
-      res_im = float64x2(std::ldexp(res_im.limbs[0], -e),
-                         std::ldexp(res_im.limbs[1], -e));
-    }
+    std::frexp(max_b, &e);
+    br = float64x2(std::ldexp(br.limbs[0], -e),
+                   std::ldexp(br.limbs[1], -e));
+    bi = float64x2(std::ldexp(bi.limbs[0], -e),
+                   std::ldexp(bi.limbs[1], -e));
+  }
+  float64x2 denom = br * br + bi * bi;
+  float64x2 num_re = dd_cross_diff(ar, br, -ai, bi);  // ar·br + ai·bi, compensated
+  float64x2 num_im = dd_cross_diff(ai, br, ar, bi);
+  float64x2 res_re = num_re / denom;
+  float64x2 res_im = num_im / denom;
+  if (e != 0) {
+    res_re = float64x2(std::ldexp(res_re.limbs[0], -e),
+                       std::ldexp(res_re.limbs[1], -e));
+    res_im = float64x2(std::ldexp(res_im.limbs[0], -e),
+                       std::ldexp(res_im.limbs[1], -e));
   }
 
   // C99 Annex G.6.4.4 recovery: if the compensated formula produced NaN+iNaN

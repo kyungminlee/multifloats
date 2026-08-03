@@ -2148,10 +2148,6 @@ inline constexpr double pi_quarter_hi  = 0x1.921fb54442d18p-1;
 inline constexpr double pi_quarter_lo  = 0x1.1a62633145c07p-55;
 inline constexpr double pi_quarter_lo2 = -0x1.f1976b7ed8fbcp-111;
 
-// 3*pi/4
-inline constexpr double three_pi_quarter_hi = 0x1.2d97c7f3321d2p+1;
-inline constexpr double three_pi_quarter_lo = 0x1.a79394c9e8a0ap-54;
-
 // Bessel j0_J0_2N (7 coefficients)
 inline constexpr double j0_J0_2N_hi[7] = {
     0x1.bd4295a27d0cfp+54, -0x1.f265e94ead1f1p+48,
