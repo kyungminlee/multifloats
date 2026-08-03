@@ -168,11 +168,11 @@ install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/multifloats.fypp
 # Opt-in: also install a precompiled compiler-tagged archive + .mod for
 # consumers whose Fortran compiler matches a shipped tag. Config.cmake
 # prefers this path when available and falls back to source-build
-# otherwise, so the two modes compose cleanly. We cannot call
-# fortran_install_library() here because that helper also writes a
-# multifloatsfConfig.cmake of its own (best-fit-or-fail, no source
-# fallback); it would clobber the unified Config we install below. So
-# we inline just the tagged-archive + tagged-export install pieces.
+# otherwise, so the two modes compose cleanly. FortranCompiler.cmake
+# deliberately provides no install-the-library helper: any such helper
+# would have to generate a Config.cmake of its own, and a generic one
+# cannot express the source-build fallback below. So we inline just the
+# tagged-archive + tagged-export install pieces here.
 if(MULTIFLOATSF_INSTALL_PRECOMPILED_MOD)
     # Unlike the C++ archive, a Fortran archive is never compiler-agnostic:
     # its `.mod` interface and module-mangled symbols are version-locked to
