@@ -6,7 +6,13 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Dates are ISO-8601 UTC.
 
-## [Unreleased]
+## [0.13.0] — 2026-12-06
+
+Numeric behavior changes at edge cases only: complex `pow` of a zero base,
+`nextafter` at the ends of the range, `ldexp` / `scalbn` with `|n| > 1022`,
+and Fortran `nearest`, `sum(array)` and formatted `read` of `Inf`. Results
+for ordinary arguments are unchanged — the seeded fuzz, crosscheck, MPFR and
+Boost comparison outputs are byte-identical to 0.12.0. The ABI is unchanged.
 
 ### Fixed
 
@@ -51,6 +57,20 @@ Dates are ISO-8601 UTC.
 
 - Fortran `modulo` delegates to the C kernel `modulodd` instead of
   re-deriving the floored remainder from `fmoddd`. Results are unchanged.
+
+- `codegen/gen_constants.py --check` compares the header against the output
+  of the same writer the write mode uses, and both modes exit non-zero when
+  a generated constant misses its tolerance. The symbol-audit scripts fail
+  on an empty symbol list instead of passing vacuously.
+
+- The Linux non-LTO release tarball is installed from `build/src`, so it no
+  longer carries the Fortran package Config and sources without a Fortran
+  library to go with them. The combined per-platform tarball is unaffected.
+
+- Internal cleanup from a second code-smell pass over the kernels, the
+  Fortran template and the tests (named constants, a table-driven Fortran
+  dispatch, `cdd` `findloc` generated from the `dd` template), and the fuzz
+  generator's documented input mix now matches what it draws.
 
 ## [0.12.0] — 2026-08-03
 
