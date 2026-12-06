@@ -35,7 +35,11 @@ jobs:
   # The smart Config.cmake on the consumer side picks the matching one.
   # ===========================================================================
   build-lto:
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: apt.llvm.org only publishes the older LLVM
+    # series (19, 20) for the releases they were current on, so a runner-image
+    # bump silently drops matrix entries. Pinning also keeps the glibc the
+    # archives are built against from moving under a release.
+    runs-on: ubuntu-24.04
     # Sandy Bridge baseline (2011): AVX vectorization but NO FMA, so the archives
     # never inline `vfmadd` and cannot SIGILL on a CPU that lacks FMA. std::fma
     # still reaches the hardware FMA at runtime via glibc's `fma` ifunc.
@@ -481,7 +485,7 @@ jobs:
   # already cover every reachable Fortran consumer.
   # ===========================================================================
   build-non-lto:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # same image as build-lto (see there)
     # Sandy Bridge baseline (2011), matching build-lto: AVX but no FMA, so no
     # inlined vfmadd and no FMA-dependent SIGILL. (Previously -march=haswell,
     # which inlined FMA and crashed on pre-2013 CPUs.)
