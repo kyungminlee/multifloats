@@ -15,7 +15,7 @@
 #
 # Allowed strong-global (T) symbols:
 #   (1) extern "C" C ABI — every `MULTIFLOATS_API <type> <name>(` in the header.
-#   (2) multifloats:: / multifloats::detail:: free functions + operator<<
+#   (2) multifloats:: / multifloats::detail:: free functions
 #       (the C++ API; detail:: primitives are exercised directly by tests).
 #   (3) std::NAME<multifloats::float64x2>(...) specializations (std::exp, …).
 # Weak (W) symbols are the header-inline COMDAT copies (operator/, hypot,
@@ -78,8 +78,8 @@ LEAKS=$(paste "$MANGLED" "$DEMANGLED" | awk -F'\t' -v cabi="$CABI" '
   #     straight to `multifloats::…`, handled by rule (2) below.
   { cname = $2; sub(/^_/, "", cname) }
   cname in ok { next }
-  # (2) C++ API: any function in namespace multifloats (incl. detail:: and
-  #     operator<<). The demangled form starts with "multifloats::".
+  # (2) C++ API: any function in namespace multifloats (incl. detail::).
+  #     The demangled form starts with "multifloats::".
   $2 ~ /^multifloats::/ { next }
   # (3) std:: template specializations on our type (a return-type prefix may
   #     precede it in the demangled string — match the specialization anywhere).
@@ -96,4 +96,26 @@ if [ -n "$LEAKS" ]; then
     exit 1
 fi
 
-echo "check_exported_symbols: OK ($(wc -l < "$MANGLED") global symbols, all declared API)"
+# The archive must not reference the C++ runtime library: a C or Fortran
+# program links it with only -lm, and the shared library must not need
+# libstdc++ / libc++ / libgcc_s. Any undefined symbol that is C++-mangled
+# (std::…, operator new, …) and not defined by the archive itself, or that
+# belongs to the C++ ABI / unwinder support (__cxa_*, __gxx_*, _Unwind_*),
+# would bring that dependency back. A leading Mach-O underscore is stripped.
+DEFINED=$(mktemp)
+trap 'rm -f "$CABI" "$MANGLED" "$DEMANGLED" "$DEFINED"' EXIT
+# LC_ALL=C on both sides: sort and comm must agree on the collation order.
+nm --defined-only "$LIB" 2>/dev/null | awk 'NF == 3 {print $3}' | LC_ALL=C sort -u > "$DEFINED"
+RUNTIME=$(nm -u "$LIB" 2>/dev/null | awk 'NF == 2 && $1 == "U" {print $2}' | LC_ALL=C sort -u \
+    | LC_ALL=C comm -23 - "$DEFINED" \
+    | grep -E '^_?(_Z|__cxa_|__gxx_|_Unwind_)' | c++filt || true)
+if [ -n "$RUNTIME" ]; then
+    echo "check_exported_symbols: $LIB references the C++ runtime:" >&2
+    echo "$RUNTIME" | sed 's/^/  /' >&2
+    echo "The library must link with only libm. Keep std::string / iostream use in" >&2
+    echo "the header (consumer's TU), avoid dynamically initialized local statics," >&2
+    echo "and keep -fno-exceptions on the library targets." >&2
+    exit 1
+fi
+
+echo "check_exported_symbols: OK ($(wc -l < "$MANGLED") global symbols, all declared API; no C++ runtime references)"

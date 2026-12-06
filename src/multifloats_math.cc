@@ -44,6 +44,7 @@
 #include "multifloats.h"
 #include "multifloats_td.hh"
 #include "dd_constants.hh"
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -164,31 +165,41 @@ inline float64x2 dd_x2y2m1(float64x2 x, float64x2 y) {
 // Matmul is the only place DD arithmetic vectorizes to PACKED FMA (vfmadd…pd);
 // the scalar transcendental EFTs are sequential chains that don't. So matmul is
 // compiled twice: a baseline copy (mm_scalar) that runs on any supported CPU,
-// and — on x86-64 GCC — an FMA copy (mm_vec) whose panels vectorize. The WHOLE
-// implementation (panels + drivers) is recompiled for the FMA target via the
-// block-level `#pragma GCC target`, so gemm_panel itself vectorizes; the public
-// matmul_mm/mv/vm pick a copy by CPUID at runtime. Measured ~5x faster on an
-// AVX2+FMA CPU than the baseline (and than a target_clones+flatten variant,
-// whose clone did not actually vectorize the hot loop).
+// and — on x86-64 GCC and Clang-family compilers — an FMA copy (mm_vec) whose
+// panels vectorize. The WHOLE implementation (panels + drivers) is recompiled
+// for the FMA target between MULTIFLOATS_MM_TARGET_BEGIN/END, so gemm_panel
+// itself vectorizes; the public matmul_mm/mv/vm pick a copy by CPUID at
+// runtime. Measured ~4-5x faster on an AVX2+FMA CPU than the baseline with
+// GCC 15 and icpx 2026.2, which pack the MAC loop (and than a
+// target_clones+flatten variant, whose clone did not actually vectorize the
+// hot loop). Clang 19 does not pack it but still gains ~1.9x from inlined
+// scalar FMA in place of libm `fma` calls.
 //
-// GCC only: only GCC's vectorizer packs this compensated DD MAC loop — Clang/
-// icx emit scalar FMA even at -march=haswell, so a vectorized copy buys them
-// nothing and they use the baseline (still hardware *scalar* FMA at runtime via
-// glibc's `fma` ifunc). Restricting to GCC also avoids the `#pragma clang
-// attribute` path on Clang/icx. AArch64 has FMA in its base ISA (no dispatch);
-// Apple/Mach-O excluded. Opt out with -DMULTIFLOATS_NO_MM_DISPATCH.
+// MULTIFLOATS_MM_TARGET_BEGIN/END retarget every function defined between
+// them. GCC spells that `#pragma GCC target`; Clang and icx ignore that pragma
+// and need `#pragma clang attribute` instead. AArch64 has FMA in its base ISA
+// (no dispatch); Apple/Mach-O excluded. Opt out with
+// -DMULTIFLOATS_NO_MM_DISPATCH.
 namespace mm_scalar {
 #include "float64x2/matmul.inc"
 }
 #if defined(__x86_64__) && !defined(__APPLE__) && defined(__GNUC__) &&         \
-    !defined(__clang__) && !defined(MULTIFLOATS_NO_MM_DISPATCH)
+    !defined(MULTIFLOATS_NO_MM_DISPATCH)
 #define MULTIFLOATS_MM_DISPATCH_ACTIVE 1
-#pragma GCC push_options
-#pragma GCC target("arch=haswell")
+#if defined(__clang__)
+#define MULTIFLOATS_MM_TARGET_BEGIN                                            \
+  _Pragma("clang attribute push(__attribute__((target(\"arch=haswell\"))), apply_to = function)")
+#define MULTIFLOATS_MM_TARGET_END _Pragma("clang attribute pop")
+#else
+#define MULTIFLOATS_MM_TARGET_BEGIN                                            \
+  _Pragma("GCC push_options") _Pragma("GCC target(\"arch=haswell\")")
+#define MULTIFLOATS_MM_TARGET_END _Pragma("GCC pop_options")
+#endif
+MULTIFLOATS_MM_TARGET_BEGIN
 namespace mm_vec {
 #include "float64x2/matmul.inc"
 }
-#pragma GCC pop_options
+MULTIFLOATS_MM_TARGET_END
 #endif  // dispatch active
 } // anonymous namespace
 
@@ -198,12 +209,19 @@ namespace mm_vec {
 namespace multifloats {
 
 #ifdef MULTIFLOATS_MM_DISPATCH_ACTIVE
-// CPUID is read once into a function-local static — evaluated on first call,
-// well after libgcc's __cpu_model constructor runs — then cached.
+// CPUID is read on first call — well after libgcc's __cpu_model constructor
+// runs — then cached. The cache is a constant-initialized atomic rather than
+// a dynamically initialized local static: that would need the
+// __cxa_guard_acquire/release pair, the library's only reason to link the C++
+// runtime. Racing first calls just compute the same value twice.
 static bool mm_use_vec() {
-  static const bool v =
-      __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
-  return v;
+  static std::atomic<signed char> cached{-1};
+  signed char v = cached.load(std::memory_order_relaxed);
+  if (v < 0) {
+    v = (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma")) ? 1 : 0;
+    cached.store(v, std::memory_order_relaxed);
+  }
+  return v != 0;
 }
 #define MULTIFLOATS_MM_RUN(impl, ...)                                          \
   do {                                                                        \

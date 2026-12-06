@@ -83,4 +83,15 @@ if [ -n "$LEAKS" ]; then
     exit 1
 fi
 
+# Run-time dependencies: only the C library and libm. The objects reference
+# nothing from the C++ runtime (see check_exported_symbols.sh), so a NEEDED
+# entry for it means the link line recorded it gratuitously.
+NEEDED=$(readelf -d "$LIB" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+EXTRA=$(echo "$NEEDED" | grep -E 'libstdc\+\+|libc\+\+|libgcc_s|libsupc\+\+' || true)
+if [ -n "$EXTRA" ]; then
+    echo "check_shared_exports: $LIB depends on a C++ / GCC runtime library:" >&2
+    echo "$EXTRA" | sed 's/^/  /' >&2
+    exit 1
+fi
+
 echo "check_shared_exports: OK ($(wc -l < "$MANGLED") dynamic exports, all declared C ABI)"

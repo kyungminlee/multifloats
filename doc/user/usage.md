@@ -29,7 +29,7 @@ argument-dependent lookup on `float64x2`. See the [API reference](api/index.md).
 ## C (via the C ABI)
 
 ```c
-#include <multifloats/float64x2.h>   /* -lmultifloats -lstdc++ -lm */
+#include <multifloats/float64x2.h>   /* -lmultifloats -lm */
 #include <stdio.h>
 
 int main(void) {

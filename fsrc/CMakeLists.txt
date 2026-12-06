@@ -73,6 +73,11 @@ add_custom_command(
     DEPENDS ${_GENERATED_SRC}
     VERBATIM)
 add_custom_target(multifloatsf_compat_alias ALL DEPENDS ${_COMPAT_SRC})
+# Order after multifloatsf_sources: without it the Makefile generators run
+# the fypp rule for ${_GENERATED_SRC} once per top-level target, in parallel,
+# and the copy above can read the file while the other instance has it
+# truncated — leaving an empty generated/multifloats.f90.
+add_dependencies(multifloatsf_compat_alias multifloatsf_sources)
 
 add_library(multifloatsf STATIC ${_GENERATED_SRC})
 add_dependencies(multifloatsf multifloatsf_sources)

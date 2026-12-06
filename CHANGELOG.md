@@ -12,7 +12,9 @@ Numeric behavior changes at edge cases only: complex `pow` of a zero base,
 `nextafter` at the ends of the range, `ldexp` / `scalbn` with `|n| > 1022`,
 and Fortran `nearest`, `sum(array)` and formatted `read` of `Inf`. Results
 for ordinary arguments are unchanged — the seeded fuzz, crosscheck, MPFR and
-Boost comparison outputs are byte-identical to 0.12.0. The ABI is unchanged.
+Boost comparison outputs are byte-identical to 0.12.0. The C ABI is unchanged;
+C++ objects that use `operator<<` must be recompiled against the new header
+(see Changed).
 
 ### Fixed
 
@@ -52,6 +54,10 @@ Boost comparison outputs are byte-identical to 0.12.0. The ABI is unchanged.
 
 - `ldexp` / `scalbn` no longer overflow or underflow spuriously when
   `|n| > 1022` but the result is representable.
+- Build: a parallel Makefile build could leave `generated/multifloats.f90`
+  empty, failing the `fortran_abi_sync` test intermittently.
+- Release workflow: the Linux build jobs are pinned to Ubuntu 24.04, so the
+  LLVM 19 and 20 entries keep working after `ubuntu-latest` moved to 26.04.
 
 ### Changed
 
@@ -71,6 +77,23 @@ Boost comparison outputs are byte-identical to 0.12.0. The ABI is unchanged.
   Fortran template and the tests (named constants, a table-driven Fortran
   dispatch, `cdd` `findloc` generated from the `dd` template), and the fuzz
   generator's documented input mix now matches what it draws.
+
+- The runtime AVX2+FMA matmul dispatch (`MULTIFLOATS_MM_DISPATCH`) now also
+  applies to Clang-family compilers (Clang, icx/icpx) on x86-64 Linux; it was
+  GCC-only. Measured on an AVX2+FMA CPU, `matmul` is ~4.5x faster with icpx
+  2026.2 and ~1.9x faster with Clang 19. Results are unchanged.
+
+- The compiled library no longer depends on the C++ runtime library or on
+  `libgcc_s`. `libmultifloats.so` needs only libm and libc, and a C or Fortran
+  program links the static archive with just `-lm`; the installed CMake
+  package no longer adds `stdc++` to a consumer's link line. The library is
+  built with `-fno-exceptions`, and the matmul CPU-feature cache no longer
+  uses a guarded local static.
+- `multifloats::operator<<` is now defined inline in the header, as a template
+  over the stream's traits, instead of being a function in the library. Source
+  code using it is unaffected. A C++ object compiled against an older header
+  must be recompiled: the archive no longer contains the symbol. The C ABI
+  and `MULTIFLOATS_ABI_VERSION` are unchanged.
 
 ## [0.12.0] — 2026-08-03
 
