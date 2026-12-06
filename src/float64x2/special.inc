@@ -7,9 +7,9 @@
 //     exp(-x²) ≈ exp(-s²-0.5625)·exp((s-ax)(s+ax)+p) where s is ax truncated
 //     to 35 bits, so (s-ax)(s+ax) is exact in double (audit anchor P4;
 //     see doc/dev/architecture.md for how to find P4 in git history).
-//   * tgamma switches to a direct-Stirling path at x ≥ 13.5 (audit anchors P11/P11b)
-//     instead of exp(lgamma), to keep the exp-argument small and avoid the
-//     cube-amplification floor of exp_full at large arguments.
+//   * tgamma uses a direct shift-Stirling path (tgamma_positive_direct) for
+//     all x ≥ 1/2 (audit anchors P11/P11b) instead of exp(lgamma), to keep
+//     the exp-argument small and avoid amplifying a DD-rounded exp argument.
 //   * lgamma uses a shift recurrence on [13.5, 25) before invoking the
 //     Stirling asymptotic series, which is under-converged below x ≈ 20.
 // Branch cuts and special-value return paths match libquadmath for
@@ -18,10 +18,7 @@
 float64x2 erf(float64x2 const &x) {
   if (x.limbs[0] == 0.0 && x.limbs[1] == 0.0) return x;  // odd fn: preserve ±0
   if (!std::isfinite(x.limbs[0])) {
-    float64x2 r;
-    r.limbs[0] = std::erf(x.limbs[0]);
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(std::erf(x.limbs[0]));
   }
   bool neg = x.limbs[0] < 0.0;
   float64x2 ax = neg ? -x : x;
@@ -73,10 +70,7 @@ static float64x2 erfc_asymptotic_p(float64x2 const &ax) {
 
 float64x2 erfc(float64x2 const &x) {
   if (!std::isfinite(x.limbs[0])) {
-    float64x2 r;
-    r.limbs[0] = std::erfc(x.limbs[0]);
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(std::erfc(x.limbs[0]));
   }
   bool neg = x.limbs[0] < 0.0;
   float64x2 ax = neg ? -x : x;
@@ -177,10 +171,7 @@ float64x2 erfcx(float64x2 const &x) {
     float64x2 exp_x2 = exp(float64x2(ax2_td.limbs[0], ax2_td.limbs[1])) *
                        (float64x2(1.0) + float64x2(ax2_td.limbs[2]));
     if (!std::isfinite(exp_x2.limbs[0])) {
-      float64x2 r;
-      r.limbs[0] = std::numeric_limits<double>::infinity();
-      r.limbs[1] = 0.0;
-      return r;
+      return float64x2(std::numeric_limits<double>::infinity());
     }
     res = float64x2(2.0) * exp_x2 - res;
   }
@@ -201,10 +192,10 @@ float64x2 erfcx(float64x2 const &x) {
 // otherwise, accumulating the product x·(x+1)·...·(x+N-1) in DD and
 // subtracting a single log(prod).
 
-// Stirling/gamma constants are in dd_constants.hh (via #include above).
+// Stirling/gamma constants are in dd_constants.hh.
 
 // Evaluate the Stirling series for log Γ(x). Assumes x is well into the
-// asymptotic range (x ≥ ~20) — callers shift first.
+// asymptotic range (x ≥ 25) — callers shift first.
 // Internal helpers live in `multifloats::detail` so the public
 // `multifloats::` surface only carries the declared lgamma/tgamma entry
 // points; the `using namespace multifloats::detail` in multifloats_math.cc
@@ -505,10 +496,7 @@ float64x2 tgamma(float64x2 const &x) {
     float64x2 s = sinpi(x);
     float64x2 one_minus_x = float64x2(1.0) - x;
     bool neg = s.limbs[0] < 0.0;
-    if (neg) {
-      s.limbs[0] = -s.limbs[0];
-      s.limbs[1] = -s.limbs[1];
-    }
+    if (neg) s = -s;
     float64x2 pi_dd = float64x2(pi_dd_hi, pi_dd_lo);
     // Γ(1-x): direct shift-Stirling once 1-x is large enough; for 1-x near 1
     // (x near 0) exp(lgamma) is more accurate (lgamma ≈ 0, no amplification).
@@ -516,10 +504,7 @@ float64x2 tgamma(float64x2 const &x) {
                        ? tgamma_positive_direct(one_minus_x)
                        : exp(lgamma_positive(one_minus_x));
     float64x2 out = pi_dd / (s * g1mx);
-    if (neg) {
-      out.limbs[0] = -out.limbs[0];
-      out.limbs[1] = -out.limbs[1];
-    }
+    if (neg) out = -out;
     return out;
   }
   // Positive x ≥ ½: the direct shift-Stirling path is full DD across the whole

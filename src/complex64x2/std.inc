@@ -387,6 +387,7 @@ asinh(complex<multifloats::float64x2> const &z) {
   float64x2 ix = multifloats::abs(b);
   // DD eps = 2⁻¹⁰⁵ ≈ 2.46e-32; constants mirror the __float128 source.
   static constexpr double dd_inv_eps    = 0x1.0p105;
+  static constexpr double dd_eps        = 0x1.0p-105;
   static constexpr double dd_eps_over_8 = 0x1.0p-108;
   static constexpr double dd_eps_sq     = 0x1.0p-210;
   float64x2 one(1.0, 0.0), half(0.5, 0.0), two(2.0, 0.0);
@@ -436,7 +437,7 @@ asinh(complex<multifloats::float64x2> const &z) {
       im = multifloats::atan2(one + s2, rx + s1);
     }
   } else if (ix.limbs[0] < 1.0 && rx.limbs[0] < 0.5) {
-    if (ix.limbs[0] >= 0x1.0p-105) {
+    if (ix.limbs[0] >= dd_eps) {
       if (rx.limbs[0] < dd_eps_sq) {
         float64x2 onemix2 = (one + ix) * (one - ix);
         float64x2 s = multifloats::sqrt(onemix2);
@@ -615,8 +616,7 @@ atanh(complex<multifloats::float64x2> const &z) {
   } else if (big.limbs[0] >= 0.75 || small_.limbs[0] >= 0.5) {
     // Near unit circle: 1 − big² − small² = −dd_x2y2m1(big, small).
     float64x2 t = dd_x2y2m1(big, small_);
-    den_im.limbs[0] = -t.limbs[0];
-    den_im.limbs[1] = -t.limbs[1];
+    den_im = -t;
   } else {
     den_im = (one - big) * (one + big) - small_ * small_;
   }
@@ -671,8 +671,7 @@ acos(complex<multifloats::float64x2> const &z) {
     float64x2 im = use_conj ? wre : -wre;
     return complex<multifloats::float64x2>(re, im);
   }
-  static const float64x2 half_pi = float64x2(0x1.921fb54442d18p+0,
-                                              0x1.1a62633145c07p-54);
+  constexpr float64x2 half_pi = float64x2(pi_half_cw1, pi_half_cw2);
   complex<multifloats::float64x2> s = std::asin(z);
   return complex<multifloats::float64x2>(half_pi - s.real(), -s.imag());
 }

@@ -112,9 +112,7 @@ float64x2 tanpi(float64x2 const &x) {
 // runs on a finite non-zero accumulator.
 namespace detail {
 void reduce_pi_half(float64x2 const &x, float64x2 &r, int &n_mod4) {
-  using multifloats::detail::two_sum;
-  using multifloats::detail::fast_two_sum;
-  double n_float = std::nearbyint(x.limbs[0] * 0.6366197723675814);
+  double n_float = std::nearbyint(x.limbs[0] * two_over_pi_hi);
   double rh = x.limbs[0];
   double rl = x.limbs[1];
   double ph, pl;
@@ -162,8 +160,8 @@ float64x2 cos_kernel(float64x2 const &x) {
 // Evaluate sin(r)/cos(r) for |r| ≤ π/4. For |r| > π/8 shift by π/4 and use
 // the angle-addition identity — this halves the polynomial argument range
 // (x² ≤ 0.154 vs 0.616) so the 13-term Taylor hits full DD at the boundary.
+constexpr double pi8 = 0.392699081698724;  // π/8 shift threshold (shared with the TD evaluators)
 float64x2 sin_eval(float64x2 const &r) {
-  constexpr double pi8 = 0.392699081698724;
   if (std::fabs(r.limbs[0]) <= pi8) return sin_kernel(r);
   float64x2 pi4_dd = float64x2(pi_quarter_hi, pi_quarter_lo);
   float64x2 inv_sqrt2 = float64x2(inv_sqrt2_hi, inv_sqrt2_lo);
@@ -175,7 +173,6 @@ float64x2 sin_eval(float64x2 const &r) {
 }
 
 float64x2 cos_eval(float64x2 const &r) {
-  constexpr double pi8 = 0.392699081698724;
   if (std::fabs(r.limbs[0]) <= pi8) return cos_kernel(r);
   float64x2 pi4_dd = float64x2(pi_quarter_hi, pi_quarter_lo);
   float64x2 inv_sqrt2 = float64x2(inv_sqrt2_hi, inv_sqrt2_lo);
@@ -190,7 +187,6 @@ float64x2 cos_eval(float64x2 const &r) {
 // Taylor kernels between both outputs. Callers that need both s=sin(r)
 // and c=cos(r) save one 13-term Horner (~40% of the eval cost).
 void sincos_eval(float64x2 const &r, float64x2 &s, float64x2 &c) {
-  constexpr double pi8 = 0.392699081698724;
   if (std::fabs(r.limbs[0]) <= pi8) {
     s = sin_kernel(r);
     c = cos_kernel(r);
@@ -290,7 +286,7 @@ float64x2 tan(float64x2 const &x) {
 namespace detail {
 
 void reduce_pi_half_td(float64x2 const &x, float64x3 &r, int &n_mod4) {
-  double n_float = std::nearbyint(x.limbs[0] * 0.6366197723675814);
+  double n_float = std::nearbyint(x.limbs[0] * two_over_pi_hi);
   // TSUM accumulator: start from x (DD) and subtract n·π/2 in four
   // Cody-Waite stages. Every n·cwk is captured as an exact FMA pair so
   // |n| can grow up to kTrigArgumentCap (2^55) without losing the
@@ -345,7 +341,6 @@ float64x3 cos_kernel_td(float64x3 const &x) {
 // throughout. For |r| > π/8, shift by π/4 so the Taylor arg stays inside
 // [-π/8, π/8] and the 13-term polynomial hits full TD at the edge.
 void sincos_eval_td(float64x3 const &r, float64x3 &s, float64x3 &c) {
-  constexpr double pi8 = 0.392699081698724;
   if (std::fabs(r.limbs[0]) <= pi8) {
     s = sin_kernel_td(r);
     c = cos_kernel_td(r);

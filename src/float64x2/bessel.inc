@@ -119,7 +119,7 @@ static float64x3 bessel_recur_term(float64x3 const &b, double twok,
 
 float64x2 j0(float64x2 const &x) {
   float64x2 ax = x;
-  if (ax.limbs[0] < 0.0) { ax.limbs[0] = -ax.limbs[0]; ax.limbs[1] = -ax.limbs[1]; }
+  if (ax.limbs[0] < 0.0) ax = -ax;
   double xx = ax.limbs[0];
   if (xx == 0.0) return float64x2(1.0);
   if (std::isnan(xx)) return float64x2(xx);     // J0(NaN) = NaN
@@ -185,12 +185,9 @@ float64x2 j1(float64x2 const &x) {
 float64x2 y0(float64x2 const &x) {
   double xx = x.limbs[0];
   if (xx <= 0.0 || !std::isfinite(xx)) {
-    float64x2 r;
-    r.limbs[0] = std::isinf(xx)    ? 0.0  // Y0(+∞) = +0 (decays)
+    return float64x2(std::isinf(xx)    ? 0.0  // Y0(+∞) = +0 (decays)
                  : (xx == 0.0)     ? -std::numeric_limits<double>::infinity()
-                                   : std::numeric_limits<double>::quiet_NaN();
-    r.limbs[1] = 0.0;
-    return r;
+                                   : std::numeric_limits<double>::quiet_NaN());
   }
 
   if (xx <= 1e-17) {
@@ -221,12 +218,9 @@ float64x2 y0(float64x2 const &x) {
 float64x2 y1(float64x2 const &x) {
   double xx = x.limbs[0];
   if (xx <= 0.0 || !std::isfinite(xx)) {
-    float64x2 r;
-    r.limbs[0] = std::isinf(xx)    ? 0.0  // Y1(+∞) = +0 (decays)
+    return float64x2(std::isinf(xx)    ? 0.0  // Y1(+∞) = +0 (decays)
                  : (xx == 0.0)     ? -std::numeric_limits<double>::infinity()
-                                   : std::numeric_limits<double>::quiet_NaN();
-    r.limbs[1] = 0.0;
-    return r;
+                                   : std::numeric_limits<double>::quiet_NaN());
   }
 
   if (xx <= 1e-30) {
@@ -352,11 +346,8 @@ float64x2 yn(int n, float64x2 const &x) {
   if (n < 0) { parity ^= (n & 1); n = (n == INT_MIN) ? INT_MAX : -n; }
   double xx = x.limbs[0];
   if (xx <= 0.0) {
-    float64x2 r;
-    r.limbs[0] = (xx == 0.0) ? -std::numeric_limits<double>::infinity()
-                              :  std::numeric_limits<double>::quiet_NaN();
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2((xx == 0.0) ? -std::numeric_limits<double>::infinity()
+                              :  std::numeric_limits<double>::quiet_NaN());
   }
   if (n == 0) {
     float64x2 r = y0(x);

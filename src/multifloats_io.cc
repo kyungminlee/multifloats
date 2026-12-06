@@ -42,7 +42,7 @@ char *format_scientific_chars(multifloats::float64x2 const &value,
   double hi = value.limbs[0];
   double lo = value.limbs[1];
 
-  char tmp[48];
+  char tmp[MULTIFLOATS_DD_CHARS_BUFSIZE];
   std::size_t w = 0;
 
   auto put_char = [&](char c) {
