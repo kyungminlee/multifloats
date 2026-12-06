@@ -41,11 +41,10 @@ option(MULTIFLOATS_HIDDEN_VISIBILITY
 # copy whose panels vectorize to packed FMA (vfmadd…pd) — and the public entries
 # pick one by CPUID at runtime, so a single binary uses packed FMA where present
 # and runs on any CPU otherwise. OFF: a single baseline build (no second copy,
-# no runtime branch). Effective only on x86-64 GCC — only GCC's vectorizer packs
-# this compensated DD loop; a no-op on Clang/icx (they use the baseline), on
-# AArch64 (FMA is baseline), and on Apple/Mach-O.
+# no runtime branch). Effective on x86-64 with GCC and Clang-family compilers
+# (Clang, icx); a no-op on AArch64 (FMA is baseline) and on Apple/Mach-O.
 option(MULTIFLOATS_MM_DISPATCH
-       "Runtime FMA-dispatch the matmul kernels (x86-64 GCC)" ON)
+       "Runtime FMA-dispatch the matmul kernels (x86-64 GCC/Clang/icx)" ON)
 
 # Also build a versioned shared library (libmultifloats.so.<ABI> / .dylib)
 # alongside the static archive, from the same compiled objects. OFF by default

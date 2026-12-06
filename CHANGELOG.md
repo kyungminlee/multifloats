@@ -10,6 +10,11 @@ Dates are ISO-8601 UTC.
 
 ### Changed
 
+- The runtime AVX2+FMA matmul dispatch (`MULTIFLOATS_MM_DISPATCH`) now also
+  applies to Clang-family compilers (Clang, icx/icpx) on x86-64 Linux; it was
+  GCC-only. Measured on an AVX2+FMA CPU, `matmul` is ~4.5x faster with icpx
+  2026.2 and ~1.9x faster with Clang 19. Results are unchanged.
+
 - The compiled library no longer depends on the C++ runtime library or on
   `libgcc_s`. `libmultifloats.so` needs only libm and libc, and a C or Fortran
   program links the static archive with just `-lm`; the installed CMake
