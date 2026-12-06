@@ -146,7 +146,10 @@ sqrt(complex<multifloats::float64x2> const &z) {
   }
 }
 
-// pow(z, w) = exp(w · log(z)). C99 G.6.4.1; 0^w folds to 0.
+// pow(z, w) = exp(w · log(z)). C99 G.6.4.1. A zero base follows what
+// exp(w · log(0)) gives in glibc cpow, libquadmath cpowq and gfortran's
+// complex `**`: 0 for Re(w) > 0, Inf + NaN·i for Re(w) < 0, NaN otherwise
+// (including 0^0).
 template <>
 complex<multifloats::float64x2>
 pow(complex<multifloats::float64x2> const &z,
@@ -158,7 +161,22 @@ pow(complex<multifloats::float64x2> const &z,
   // as zero and returns 0 instead of exp(w · log(ε)).
   if (a.limbs[0] == 0.0 && a.limbs[1] == 0.0 &&
       b.limbs[0] == 0.0 && b.limbs[1] == 0.0) {
-    return complex<multifloats::float64x2>(float64x2(0.0), float64x2(0.0));
+    double wr = w.real().limbs[0];
+    double nan = std::numeric_limits<double>::quiet_NaN();
+    if (wr > 0.0) {
+      // cpowq's zero carries a signed imaginary part: +0 when Im(w) < 0,
+      // -0 otherwise (whatever the signs of the base's zeros). Mirrored
+      // for finite Im(w); for Im(w) = ±Inf cpowq gives NaN or -0 depending
+      // on the base's zero signs, which is not reproduced here.
+      double wi = w.imag().limbs[0];
+      return complex<multifloats::float64x2>(
+          float64x2(0.0), float64x2(wi < 0.0 ? 0.0 : -0.0));
+    }
+    if (wr < 0.0) {
+      return complex<multifloats::float64x2>(
+          float64x2(std::numeric_limits<double>::infinity()), float64x2(nan));
+    }
+    return complex<multifloats::float64x2>(float64x2(nan), float64x2(nan));
   }
   // Renormalize each component if its hi limb is zero but lo is not —
   // otherwise std::log's log2 short-circuit would see hi == 0 and return

@@ -646,6 +646,30 @@ static void test_complex_annex_g_specials() {
     auto r = std::tanh(std::complex<float64x2>(float64x2(-800.0), float64x2(1.0)));
     REQUIRE(r.real().limbs[0] == -1.0);
   }
+
+  // Zero base in complex pow mirrors cpow / cpowq: 0 for Re(w) > 0,
+  // Inf + NaN·i for Re(w) < 0, NaN otherwise.
+  {
+    using cx = std::complex<mf::float64x2>;
+    cx zero(mf::float64x2(0.0), mf::float64x2(0.0));
+    cx r = std::pow(zero, cx(mf::float64x2(2.0), mf::float64x2(1.0)));
+    REQUIRE(r.real().limbs[0] == 0.0 && r.imag().limbs[0] == 0.0);
+    // The zero's imaginary sign follows cpowq: -0 unless Im(w) < 0.
+    REQUIRE(!std::signbit(r.real().limbs[0]) && std::signbit(r.imag().limbs[0]));
+    r = std::pow(zero, cx(mf::float64x2(1.0), mf::float64x2(0.0)));
+    REQUIRE(r.real().limbs[0] == 0.0 && r.imag().limbs[0] == 0.0);
+    REQUIRE(!std::signbit(r.real().limbs[0]) && std::signbit(r.imag().limbs[0]));
+    r = std::pow(zero, cx(mf::float64x2(2.0), mf::float64x2(-1.0)));
+    REQUIRE(r.real().limbs[0] == 0.0 && r.imag().limbs[0] == 0.0);
+    REQUIRE(!std::signbit(r.real().limbs[0]) && !std::signbit(r.imag().limbs[0]));
+    r = std::pow(zero, cx(mf::float64x2(-2.0), mf::float64x2(1.0)));
+    REQUIRE(std::isinf(r.real().limbs[0]) && r.real().limbs[0] > 0.0);
+    REQUIRE(std::isnan(r.imag().limbs[0]));
+    r = std::pow(zero, cx(mf::float64x2(0.0), mf::float64x2(0.0)));
+    REQUIRE(std::isnan(r.real().limbs[0]) && std::isnan(r.imag().limbs[0]));
+    r = std::pow(zero, cx(mf::float64x2(0.0), mf::float64x2(1.0)));
+    REQUIRE(std::isnan(r.real().limbs[0]) && std::isnan(r.imag().limbs[0]));
+  }
 }
 
 // C99 Annex G branch-cut behavior for complex log, sqrt, asin, acos on
