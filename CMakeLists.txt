@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.27)
 
-# Pin the compilers to Homebrew GCC 15 by default. Apple Clang lacks
+# Default the compilers to the newest GCC found (g++-15 down to g++-12,
+# i.e. Homebrew GCC on macOS). Apple Clang lacks
 # __float128 / libquadmath, and Apple-shipped LLVM Flang on Apple Silicon
 # does not enable REAL(KIND=16). Override on the command line with
 # -DCMAKE_CXX_COMPILER=... / -DCMAKE_Fortran_COMPILER=...
@@ -130,9 +131,9 @@ option(MULTIFLOATS_USE_LTO "Build the libraries with LTO (-flto + fat objects)" 
 # incompatibilities between compilers (and between versions of the same
 # compiler). ON — *additionally* install a compiler-tagged `.mod` + tagged
 # static archive for distro packagers who want to ship pre-compiled
-# artifacts for the system compiler. Consumer-side find_package() still
-# prefers the source-build path regardless; the precompiled artifacts are
-# available for opt-in use.
+# artifacts for the system compiler. Consumer-side find_package() uses the
+# precompiled artifacts when the consumer's compiler tag matches a shipped
+# one exactly, and falls back to the source-build path otherwise.
 option(MULTIFLOATSF_INSTALL_PRECOMPILED_MOD
     "Install compiler-tagged pre-compiled Fortran .mod + archive (opt-in)" OFF)
 
@@ -153,7 +154,8 @@ string(REGEX REPLACE "^#define[ \t]+MULTIFLOATS_ABI_VERSION[ \t]+([0-9]+).*$"
        "\\1" MULTIFLOATS_ABI_VERSION "${_mf_abi_line}")
 
 add_subdirectory(src)   # project(multifloats)  → libmultifloats.a
-add_subdirectory(fsrc)  # project(multifloatsf) → libmultifloatsf-<compiler>.a
+add_subdirectory(fsrc)  # project(multifloatsf) → libmultifloatsf.a (installed precompiled as
+                        #   libmultifloatsf-<lto|nolto>-<compiler>.a)
 
 # Fortran library uses C++ DD kernels via bind(C) (extern "C" in
 # multifloats_math.cc). Always wired (not test-only).

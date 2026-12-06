@@ -146,7 +146,7 @@ if(UNIX)
 endif()
 
 # Namespace hygiene is enforced NON-destructively: the `check_exported_symbols`
-# ctest (see the top-level CMakeLists.txt) asserts that the archive's only
+# ctest (see test/CMakeLists.txt) asserts that the archive's only
 # strong-global (T) symbols are the declared C ABI, the multifloats:: /
 # multifloats::detail:: C++ API, and std::NAME<float64x2> specializations —
 # failing the build (naming the offender) if a TU-internal helper escapes with
@@ -204,7 +204,7 @@ endif()
 # bytecode (GCC GIMPLE / Clang BC). Tag the OUTPUT_NAME so two builds
 # from different compilers — or different majors of the same compiler —
 # can install side by side under the same prefix without overwriting
-# each other. Mirrors the Fortran library's `libmultifloatsf-gfortran-15.a`
+# each other. Mirrors the Fortran library's `libmultifloatsf-<lto|nolto>-gfortran-15.a`
 # pattern (see cmake/FortranCompiler.cmake), on a different ABI axis
 # (LTO bytecode here, .mod format there). MULTIFLOATS_CXX_TAG comes from
 # cmake/CxxCompilerTag.cmake, which also explains why the two tag

@@ -4,7 +4,7 @@
 # has a matching MULTIFLOATS_API declaration in the public header
 # include/multifloats/float64x2.h. (include/multifloats.h is only a shim
 # that forwards to it and declares nothing itself.)
-# This catches a class of drift the audit called out under M2: if someone
+# This catches one class of drift: if someone
 # adds or renames an extern "C" entry point in the C header without
 # updating the hand-mirrored Fortran interfaces, the binding would become
 # a link-time UNDEF that surfaces only when Fortran code actually calls
@@ -41,6 +41,11 @@ list_c_abi_symbols "$HEADER" > "$C_API"
 grep -oE "bind\(c,\s*name\s*=\s*['\"][^'\"]+['\"]\)" "$GENERATED_F90" \
     | sed -E "s/.*name\s*=\s*['\"]([^'\"]+)['\"].*/\1/" \
     | grep -E 'dd($|_)' | sort -u > "$F_DD"
+
+if [ ! -s "$F_DD" ]; then
+    echo "check_fortran_abi_sync.sh: no bind(c) dd-bindings found in $GENERATED_F90" >&2
+    exit 1
+fi
 
 MISSING=$(comm -23 "$F_DD" "$C_API")
 if [ -n "$MISSING" ]; then

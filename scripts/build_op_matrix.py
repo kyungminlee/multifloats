@@ -138,7 +138,8 @@ CATEGORIES = [
     ]),
 ]
 
-# Complex pairs: stem name → (mf has it, bd has it). All multifloats only.
+# Complex operation stems (a flat list). All are multifloats-only: the
+# boost double-double backend has no complex counterpart for any of them.
 COMPLEX_STEMS = [
     "cadd", "csub", "cmul", "cdiv", "cconjg", "cproj",
     "csqrt", "cexp", "cexpm1",

@@ -55,6 +55,11 @@ fi
 # exported data D/B/R/V/W) and drop the address column.
 nm -D --defined-only "$LIB" 2>/dev/null \
     | awk '$2 ~ /^[TWDBRV]$/ {print $3}' | sort -u > "$MANGLED"
+if [ ! -s "$MANGLED" ]; then
+    echo "check_shared_exports.sh: nm found no exported dynamic symbols in $LIB" >&2
+    echo "  (nm failed, or the file is not an ELF shared object)" >&2
+    exit 1
+fi
 c++filt < "$MANGLED" > "$DEMANGLED"
 
 LEAKS=$(paste "$MANGLED" "$DEMANGLED" | awk -F'\t' -v cabi="$CABI" '

@@ -61,6 +61,11 @@ fi
 # Strong-global (T) defined symbols only. Per-object `file.o:` headers and
 # blank lines in `nm` archive output have no $2 and are skipped by the filter.
 nm --defined-only "$LIB" 2>/dev/null | awk '$2 == "T" {print $3}' > "$MANGLED"
+if [ ! -s "$MANGLED" ]; then
+    echo "check_exported_symbols.sh: nm found no strong-global (T) symbols in $LIB" >&2
+    echo "  (nm failed, or the archive is empty / not a native object archive)" >&2
+    exit 1
+fi
 c++filt < "$MANGLED" > "$DEMANGLED"
 
 LEAKS=$(paste "$MANGLED" "$DEMANGLED" | awk -F'\t' -v cabi="$CABI" '
