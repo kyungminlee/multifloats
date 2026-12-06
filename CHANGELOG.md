@@ -8,6 +8,20 @@ Dates are ISO-8601 UTC.
 
 ## [Unreleased]
 
+### Changed
+
+- The compiled library no longer depends on the C++ runtime library or on
+  `libgcc_s`. `libmultifloats.so` needs only libm and libc, and a C or Fortran
+  program links the static archive with just `-lm`; the installed CMake
+  package no longer adds `stdc++` to a consumer's link line. The library is
+  built with `-fno-exceptions`, and the matmul CPU-feature cache no longer
+  uses a guarded local static.
+- `multifloats::operator<<` is now defined inline in the header, as a template
+  over the stream's traits, instead of being a function in the library. Source
+  code using it is unaffected. A C++ object compiled against an older header
+  must be recompiled: the archive no longer contains the symbol. The C ABI
+  and `MULTIFLOATS_ABI_VERSION` are unchanged.
+
 ### Fixed
 
 - Build: a parallel Makefile build could leave `generated/multifloats.f90`

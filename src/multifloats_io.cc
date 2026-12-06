@@ -1,17 +1,17 @@
 // Decimal I/O for float64x2 — scientific-notation formatting.
 //
 // Layering. The core formatter `format_scientific_chars` is a file-local
-// (anon-namespace) helper, called directly by three siblings in this TU:
+// (anon-namespace) helper, called directly by two siblings in this TU:
 //   * `multifloats::to_chars` (primary 5-arg overload) — wraps it with the
 //     `std::to_chars_result` return convention and the chars_format check.
-//   * `multifloats::operator<<` — writes the formatted bytes to an ostream.
 //   * extern "C" `to_charsdd` — the shim for C / Fortran consumers
 //     (declared in the C-ABI section of multifloats.h).
 //
-// Header-inline `to_string` (in multifloats.h) sits above `to_chars` and
-// constructs the returned `std::string` entirely in the consumer's TU,
-// keeping the library's link surface free of `std::string` and the
-// libstdc++ `_GLIBCXX_USE_CXX11_ABI` dual-ABI mangling distinction.
+// Header-inline `to_string` and `operator<<` (in multifloats/float64x2.h)
+// sit above `to_chars` and touch `std::string` / the stream entirely in the
+// consumer's TU. That keeps the library's link surface free of `std::string`
+// (and the libstdc++ `_GLIBCXX_USE_CXX11_ABI` dual-ABI mangling distinction)
+// and of any reference into the C++ runtime library.
 // `std::to_chars_result` is ABI-stable (plain `{char*, errc}`), so the
 // 5-arg `to_chars` is safe to define out-of-line here.
 
@@ -22,7 +22,6 @@
 #include <cstddef>
 #include <cstdio>   // std::snprintf for exponent formatting
 #include <cstring>
-#include <ostream>
 #include <system_error>
 
 namespace {
@@ -161,15 +160,6 @@ to_chars(char *first, char *last, float64x2 const &value,
   return {end, std::errc{}};
 }
 
-std::ostream &operator<<(std::ostream &os, float64x2 const &x) {
-  int p = static_cast<int>(os.precision());
-  if (p <= 17) p = 32;
-  char buf[MULTIFLOATS_DD_CHARS_BUFSIZE];
-  char *end = format_scientific_chars(x, p, buf, buf + sizeof(buf));
-  // `buf` is sized to hold any legal output, so `end` is non-null here.
-  if (end) os.write(buf, end - buf);
-  return os;
-}
 
 // The C-ABI `to_charsdd` shim lives inside `namespace multifloats` so that
 // its C++ qualified name matches the declaration in the public header.

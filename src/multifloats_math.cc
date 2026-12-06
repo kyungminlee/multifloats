@@ -44,6 +44,7 @@
 #include "multifloats.h"
 #include "multifloats_td.hh"
 #include "dd_constants.hh"
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -198,12 +199,19 @@ namespace mm_vec {
 namespace multifloats {
 
 #ifdef MULTIFLOATS_MM_DISPATCH_ACTIVE
-// CPUID is read once into a function-local static — evaluated on first call,
-// well after libgcc's __cpu_model constructor runs — then cached.
+// CPUID is read on first call — well after libgcc's __cpu_model constructor
+// runs — then cached. The cache is a constant-initialized atomic rather than
+// a dynamically initialized local static: that would need the
+// __cxa_guard_acquire/release pair, the library's only reason to link the C++
+// runtime. Racing first calls just compute the same value twice.
 static bool mm_use_vec() {
-  static const bool v =
-      __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
-  return v;
+  static std::atomic<signed char> cached{-1};
+  signed char v = cached.load(std::memory_order_relaxed);
+  if (v < 0) {
+    v = (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma")) ? 1 : 0;
+    cached.store(v, std::memory_order_relaxed);
+  }
+  return v != 0;
 }
 #define MULTIFLOATS_MM_RUN(impl, ...)                                          \
   do {                                                                        \

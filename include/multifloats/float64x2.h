@@ -2549,14 +2549,16 @@ void matmul_vm(float64x2 const *x, float64x2 const *b, float64x2 *y,
 // the DD default of 32 digits is used.
 //
 // Layering. The core formatter is in src/multifloats_io.cc as a
-// file-local helper, reached in the library TU by `operator<<`, by the
-// out-of-line `multifloats::to_chars` (primary 5-arg form), and by the
-// extern "C" `to_charsdd` shim in the C section above. The 3-arg and 4-arg
+// file-local helper, reached in the library TU by the out-of-line
+// `multifloats::to_chars` (primary 5-arg form) and by the extern "C"
+// `to_charsdd` shim in the C section above. The 3-arg and 4-arg
 // `to_chars` overloads here are thin inline delegators to the 5-arg.
-// `to_string` is header-inline — it layers on `to_chars` and constructs
-// the returned `std::string` in the consumer's translation unit, so
-// `libmultifloats.a` carries no `std::string` in its ABI and links cleanly
-// against either libstdc++ string ABI (_GLIBCXX_USE_CXX11_ABI=0 or =1).
+// `to_string` and `operator<<` are header-inline — they layer on `to_chars`
+// and touch `std::string` / the stream in the consumer's translation unit.
+// So `libmultifloats.a` carries no `std::string` in its ABI and links
+// cleanly against either libstdc++ string ABI (_GLIBCXX_USE_CXX11_ABI=0 or
+// =1), and the compiled library references nothing from the C++ runtime
+// library at all: a C or Fortran program links it with only `-lm`.
 // `std::to_chars_result` in contrast is an ABI-stable pair `{char*, errc}`
 // — no dual-ABI concern — so the 5-arg `to_chars` can safely be defined
 // out-of-line in the library.
@@ -2604,7 +2606,22 @@ inline std::string to_string(float64x2 const &x, int precision = 32) {
   return std::string(buf, static_cast<std::size_t>(res.ptr - buf));
 }
 /// @brief Stream `x` in scientific notation (honors the stream's precision).
-std::ostream &operator<<(std::ostream &os, float64x2 const &x);
+///
+/// A template over the stream's traits only so that this header needs no more
+/// than `<iosfwd>`: the body is instantiated where it is used, by which point
+/// the caller has included `<ostream>`. It accepts any `char` stream.
+template <class Traits>
+std::basic_ostream<char, Traits> &
+operator<<(std::basic_ostream<char, Traits> &os, float64x2 const &x) {
+  int p = static_cast<int>(os.precision());
+  if (p <= 17) p = 32;
+  char buf[MULTIFLOATS_DD_CHARS_BUFSIZE];
+  auto res = to_chars(buf, buf + sizeof(buf), x,
+                      std::chars_format::scientific, p);
+  // `buf` is sized to hold any legal output, so this always succeeds.
+  if (res.ec == std::errc{}) os.write(buf, res.ptr - buf);
+  return os;
+}
 
 } // namespace multifloats
 

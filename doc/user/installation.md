@@ -59,9 +59,10 @@ nothing but the Fortran module needs `project(app LANGUAGES Fortran)` — you do
 not have to enable `CXX` to consume a package whose implementation happens to
 be C++.
 
-`multifloats::multifloats` carries libm and the C++ runtime the archive was
-built against in its link interface, so a C or Fortran program links cleanly
-through its own compiler driver with no extra `-lm` / `-lstdc++`. Both
+The compiled library needs libm and nothing else: it does not reference the
+C++ runtime library (libstdc++ / libc++) or the shared GCC runtime
+(`libgcc_s`). `multifloats::multifloats` carries libm in its link interface,
+so a C or Fortran program links cleanly through its own compiler driver. Both
 single-language shapes are pinned by
 [`test/integration/consumer-c`](https://github.com/kyungminlee/multifloats/tree/main/test/integration/consumer-c)
 and
@@ -79,11 +80,11 @@ For a direct compile, link the archive by name:
 c++ -std=c++17 main.cc -lmultifloats
 ```
 
-From C or Fortran, add the same two dependencies by hand — the CMake package
-does it for you, a raw command line cannot:
+From C or Fortran, add libm by hand — the CMake package does it for you, a
+raw command line cannot:
 
 ```sh
-cc main.c -lmultifloats -lstdc++ -lm
+cc main.c -lmultifloats -lm
 ```
 
 Next: [Usage](usage.md) walks through a first program in each language.

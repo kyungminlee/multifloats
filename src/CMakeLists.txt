@@ -102,6 +102,15 @@ function(_mf_configure_objects tgt)
     if(NOT MULTIFLOATS_MM_DISPATCH)
         target_compile_definitions(${tgt} PRIVATE MULTIFLOATS_NO_MM_DISPATCH)
     endif()
+
+    # No exception tables. The library never throws or catches, but with
+    # exceptions enabled the compiler still emits unwind tables that reference
+    # the C++ personality routine (__gxx_personality_v0) — a libstdc++ /
+    # libgcc_s dependency for nothing. PRIVATE: consumers compiling the header
+    # keep whatever exception setting they use.
+    if(NOT MSVC)
+        target_compile_options(${tgt} PRIVATE -fno-exceptions)
+    endif()
 endfunction()
 
 # ===========================================================================
@@ -113,33 +122,18 @@ set_target_properties(multifloats PROPERTIES
     VERSION   ${MULTIFLOATS_ABI_VERSION}.0.0
     SOVERSION ${MULTIFLOATS_ABI_VERSION})
 
-# Public link interface: libm and the C++ runtime. The compiled objects
-# genuinely need both — multifloats_math.cc calls fma/sqrt/ilogb/hypot, and
-# multifloats_io.cc uses std::ostream / static-local guards — so they belong
-# in the *exported* interface no matter who links.
+# Public link interface: libm only. multifloats_math.cc calls fma / sqrt /
+# ilogb / hypot, so `m` belongs in the *exported* interface no matter who
+# links: a `project(... LANGUAGES C)` consumer of the C ABI — an advertised
+# shape, see "C (via the C ABI)" in doc/user/usage.md — links with the C
+# driver, which does not add it.
 #
-# In-tree builds and CXX-enabled consumers never noticed them missing, because
-# the C++ (or Fortran) linker driver adds both implicitly. A
-# `project(... LANGUAGES C)` consumer of the C ABI — an advertised shape, see
-# "C (via the C ABI)" in doc/user/usage.md — links with the C driver, which
-# adds neither, and fails on `undefined reference to fma / sqrt / ilogb /
-# hypot` and then on `std::ostream::write` / `__cxa_guard_acquire`. That is a
-# defect in the package, not in the consumer: it is unfixable from the
-# consumer side without them knowing which C++ runtime this archive was built
-# against.
-#
-# The runtime is read out of CMAKE_CXX_IMPLICIT_LINK_LIBRARIES rather than
-# hard-coded to `stdc++`, so a libc++ toolchain exports `c++` (+ `c++abi`).
-# Naming the *producer's* runtime is right even for a consumer whose own C++
-# compiler uses the other one — these objects were compiled against this one.
-set(_mf_cxx_runtime "")
-foreach(_mf_lib IN LISTS CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
-    if(_mf_lib MATCHES "^(stdc\\+\\+|c\\+\\+|c\\+\\+abi|supc\\+\\+)$")
-        list(APPEND _mf_cxx_runtime "${_mf_lib}")
-    endif()
-endforeach()
-unset(_mf_lib)
-target_link_libraries(multifloats PUBLIC ${_mf_cxx_runtime})
+# The C++ runtime library is deliberately NOT here, because the compiled
+# objects reference nothing from it (no libstdc++ / libc++, no unwinder from
+# libgcc_s): -fno-exceptions in _mf_configure_objects drops the EH
+# personality, the stream inserter is header-inline, and no local static
+# needs a __cxa_guard. The `check_exported_symbols` ctest fails if such a
+# reference comes back.
 if(UNIX)
     # Windows CRTs fold libm into the C library and have no `m` to link.
     target_link_libraries(multifloats PUBLIC m)
@@ -262,11 +256,25 @@ if(MULTIFLOATS_BUILD_SHARED)
     #           unresolved, forcing libstdc++/libm to be recorded NEEDED.
     #   Mach-O: -bind_at_load is the -z now analog (bind everything at load);
     #           ld64 already errors on undefined symbols by default.
+    #
+    # The objects reference nothing from the C++ runtime, but the C++ linker
+    # driver names it on the link line anyway. -nostdlib++ (Clang, icpx,
+    # GCC >= 13) stops the driver adding it; --as-needed / -dead_strip_dylibs
+    # cover the drivers without that flag by not recording an unused library.
+    # Either way the shared object needs only libm and libc at run time (plus
+    # the vendor's own math runtime under icpx).
+    include(CheckLinkerFlag)
+    check_linker_flag(CXX "-nostdlib++" MULTIFLOATS_CXX_HAS_NOSTDLIBXX)
+    if(MULTIFLOATS_CXX_HAS_NOSTDLIBXX)
+        target_link_options(multifloats_shared PRIVATE -nostdlib++)
+    endif()
     if(APPLE)
-        target_link_options(multifloats_shared PRIVATE LINKER:-bind_at_load)
+        target_link_options(multifloats_shared PRIVATE
+            LINKER:-bind_at_load LINKER:-dead_strip_dylibs)
     elseif(UNIX)
         target_link_options(multifloats_shared PRIVATE
-            LINKER:-z,relro LINKER:-z,now LINKER:--no-undefined)
+            LINKER:-z,relro LINKER:-z,now LINKER:--no-undefined
+            LINKER:--as-needed)
         target_link_libraries(multifloats_shared PRIVATE m)
     endif()
 
