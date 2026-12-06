@@ -1125,6 +1125,24 @@ static void test_nextafter_symmetry() {
     }
   }
 
+  // Range ends mirror std::nextafter on double, with (DBL_MAX, 0) as the
+  // largest finite value.
+  {
+    double dmax = std::numeric_limits<double>::max();
+    double dinf = std::numeric_limits<double>::infinity();
+    for (double s : {1.0, -1.0}) {
+      mf::float64x2 huge(s * dmax), out(s * dinf), in(-s * dinf);
+      mf::float64x2 dn = mf::nextafter(huge, in);
+      REQUIRE(dn.limbs[0] == s * dmax);
+      REQUIRE(dn.limbs[1] == -s * std::ldexp(1.0, 971 - 53));
+      REQUIRE(mf::nextafter(dn, out) == huge);
+      REQUIRE(mf::nextafter(huge, out).limbs[0] == s * dinf);
+      mf::float64x2 from_inf = mf::nextafter(out, in);
+      REQUIRE(from_inf.limbs[0] == s * dmax && from_inf.limbs[1] == 0.0);
+      REQUIRE(mf::nextafter(out, out).limbs[0] == s * dinf);
+    }
+  }
+
   // Identity: x == y implies nextafter returns y unchanged (exact).
   for (double p2 : powers_of_two) {
     mf::float64x2 x(p2);

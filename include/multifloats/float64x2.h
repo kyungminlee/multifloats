@@ -1883,9 +1883,22 @@ inline constexpr float64x2 nextafter(float64x2 const &x, float64x2 const &y) {
     double step = std::numeric_limits<double>::denorm_min();
     return (x < y) ? float64x2(step) : float64x2(-step);
   }
-  double ulp = std::nextafter(ax, inf) - ax;
+  // Range ends mirror std::nextafter on double, with (DBL_MAX, 0) as the
+  // largest finite value: an infinity steps inward to it, and it steps
+  // outward to infinity.
+  double dmax = std::numeric_limits<double>::max();
+  if (ax == inf) return float64x2(std::copysign(dmax, x.limbs[0]));
+  // At |hi| == DBL_MAX the gap above is not finite; DBL_MAX is not a power
+  // of two, so the gap below is the same ulp.
+  double ulp = (ax == dmax) ? ax - std::nextafter(ax, 0.0)
+                            : std::nextafter(ax, inf) - ax;
   double eps = std::ldexp(ulp, -53);
-  return (x < y) ? x + float64x2(eps) : x - float64x2(eps);
+  float64x2 r = (x < y) ? x + float64x2(eps) : x - float64x2(eps);
+  if (std::abs(r.limbs[0]) == dmax && r.limbs[1] != 0.0 &&
+      std::signbit(r.limbs[1]) == std::signbit(r.limbs[0])) {
+    return float64x2(std::copysign(inf, r.limbs[0]));
+  }
+  return r;
 }
 
 /// @brief Next representable double-double after `x` toward `y`.
