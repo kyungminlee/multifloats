@@ -1,6 +1,7 @@
 project(multifloats LANGUAGES CXX)
 
 include(GNUInstallDirs)
+include(CxxCompilerTag)   # → MULTIFLOATS_CXX_TAG, _MF_CXX_DETECT_CODE
 
 set(MULTIFLOATS_PUBLIC_INCLUDE_DIR ${CMAKE_CURRENT_LIST_DIR}/../include)
 
@@ -15,18 +16,18 @@ configure_file(
     ${MULTIFLOATS_GENERATED_INCLUDE_DIR}/multifloats/version.h
     @ONLY)
 
-# ABI bookkeeping — parse MULTIFLOATS_ABI_VERSION straight out of the header
-# so a bump there is the single source of truth. Without this, SOVERSION and
-# the header constant drift silently and the shared-library build would ship a
-# wrongly-tagged soname. SOVERSION is only honored on shared libraries, but the
-# static archive carries it too so `BUILD_SHARED_LIBS=ON` records the right one.
-file(STRINGS "${MULTIFLOATS_PUBLIC_INCLUDE_DIR}/multifloats/float64x2.h"
-     _mf_abi_line REGEX "^#define[ \t]+MULTIFLOATS_ABI_VERSION[ \t]+[0-9]+")
-if(NOT _mf_abi_line)
-    message(FATAL_ERROR "multifloats: could not find MULTIFLOATS_ABI_VERSION in include/multifloats/float64x2.h")
+# ABI bookkeeping — MULTIFLOATS_ABI_VERSION is parsed out of
+# include/multifloats/float64x2.h by the top-level CMakeLists.txt (which has to
+# do it there so the fsrc/ sibling inherits it too) and reaches this scope
+# through add_subdirectory. The header #define is the single source of truth;
+# it drives SOVERSION below, so a bump there can't drift from the shipped
+# soname. SOVERSION is only honored on shared libraries, but the static archive
+# carries it too so `BUILD_SHARED_LIBS=ON` records the right one.
+if(NOT MULTIFLOATS_ABI_VERSION)
+    message(FATAL_ERROR
+        "multifloats: MULTIFLOATS_ABI_VERSION is unset. src/ is not a "
+        "standalone project — add it via the top-level CMakeLists.txt.")
 endif()
-string(REGEX REPLACE "^#define[ \t]+MULTIFLOATS_ABI_VERSION[ \t]+([0-9]+).*$"
-       "\\1" MULTIFLOATS_ABI_VERSION "${_mf_abi_line}")
 
 # Hide all C++ symbols; only extern "C" dd_* functions are exported.
 # Optional because some consumers want full visibility for debugging,
@@ -145,7 +146,7 @@ if(UNIX)
 endif()
 
 # Namespace hygiene is enforced NON-destructively: the `check_exported_symbols`
-# ctest (see the top-level CMakeLists.txt) asserts that the archive's only
+# ctest (see test/CMakeLists.txt) asserts that the archive's only
 # strong-global (T) symbols are the declared C ABI, the multifloats:: /
 # multifloats::detail:: C++ API, and std::NAME<float64x2> specializations —
 # failing the build (naming the offender) if a TU-internal helper escapes with
@@ -203,87 +204,12 @@ endif()
 # bytecode (GCC GIMPLE / Clang BC). Tag the OUTPUT_NAME so two builds
 # from different compilers — or different majors of the same compiler —
 # can install side by side under the same prefix without overwriting
-# each other. Mirrors the Fortran library's `libmultifloatsf-gfortran-15.a`
+# each other. Mirrors the Fortran library's `libmultifloatsf-<lto|nolto>-gfortran-15.a`
 # pattern (see cmake/FortranCompiler.cmake), on a different ABI axis
-# (LTO bytecode here, .mod format there).
-#
-# The two tag vocabularies look near-identical — `gcc-15` here versus
-# `gfortran-15` there — and are deliberately NOT unified. They partition
-# compilers by different equivalence relations:
-#
-#   * This tag names the *bytecode producer*, so it merges front ends that
-#     emit the same IR: LLVMFlang is tagged `clang-<major>` below, because
-#     an LLVM 19 flang and an LLVM 19 clang produce interchangeable bitcode.
-#   * FORTRAN_COMPILER_TAG names the *front end*, because it labels `.mod`
-#     files and module-mangled symbols, which are front-end-specific. There
-#     LLVMFlang is `flang-<major>`, distinct from clang.
-#
-# The Fortran archive carries the stricter front-end tag even for its LTO
-# variant (`libmultifloatsf-lto-gfortran-15.a`) — over-constraining is safe
-# there and required by the .mod locking, whereas applying the same
-# strictness to the C++ archive would split builds that are genuinely
-# interchangeable. Collapsing the two would break one side or the other.
-#
-# The detection snippet is shared between producer (this file, at build
-# time) and consumer (the generated multifloatsConfig.cmake, at
-# find_package time) so both compute identical tags. Without that, the
-# consumer would derive a different name than the installed archive
-# carries and find_package would silently miss the build.
-set(_MF_CXX_DETECT_CODE [[
-# Which language's compiler identity keys the tag. CXX first — it is the
-# language that produced the archive, so it is the exact match — then C, then
-# Fortran. The fallback matters because a consumer of the `extern "C"` C ABI
-# has no reason to enable CXX at all: `project(app LANGUAGES C)` leaves
-# CMAKE_CXX_COMPILER_ID empty, which previously collapsed the tag to a bare
-# "-" that matched no installed build, so find_package failed outright and
-# blamed the install ("no build matching compiler '-'"). find_package(
-# multifloatsf) inherited the same failure through its find_dependency.
-#
-# Falling back is sound because the tag tracks the toolchain's LTO bytecode
-# format, which is a property of the compiler *version*, not of the language
-# front end: gcc-15, g++-15 and gfortran-15 all emit GCC 15 GIMPLE, and
-# clang/flang of one LLVM major all emit that major's bitcode. A tag that
-# still fails to match simply falls through to the portable non-LTO archive.
-set(_mf_cxx_id "")
-set(_mf_cxx_version "")
-foreach(_mf_cxx_lang CXX C Fortran)
-    if(CMAKE_${_mf_cxx_lang}_COMPILER_LOADED)
-        set(_mf_cxx_id      "${CMAKE_${_mf_cxx_lang}_COMPILER_ID}")
-        set(_mf_cxx_version "${CMAKE_${_mf_cxx_lang}_COMPILER_VERSION}")
-        break()
-    endif()
-endforeach()
-unset(_mf_cxx_lang)
-
-if(_mf_cxx_id STREQUAL "GNU")
-    string(REGEX MATCH "^([0-9]+)" _mf_cxx_ver "${_mf_cxx_version}")
-    set(_mf_cxx_tag "gcc-${_mf_cxx_ver}")
-elseif(_mf_cxx_id STREQUAL "Clang" OR _mf_cxx_id STREQUAL "LLVMFlang")
-    # LLVMFlang shares clang's LLVM major and therefore its bitcode format.
-    string(REGEX MATCH "^([0-9]+)" _mf_cxx_ver "${_mf_cxx_version}")
-    set(_mf_cxx_tag "clang-${_mf_cxx_ver}")
-elseif(_mf_cxx_id STREQUAL "AppleClang")
-    # Apple Clang's version numbers are independent of upstream LLVM
-    # Clang's, so tag them distinctly. (Apple Clang 16 ≠ LLVM Clang 16.)
-    string(REGEX MATCH "^([0-9]+)" _mf_cxx_ver "${_mf_cxx_version}")
-    set(_mf_cxx_tag "appleclang-${_mf_cxx_ver}")
-elseif(_mf_cxx_id STREQUAL "IntelLLVM")
-    string(REGEX MATCH "^([0-9]+\\.[0-9]+)" _mf_cxx_ver "${_mf_cxx_version}")
-    set(_mf_cxx_tag "intel-${_mf_cxx_ver}")
-else()
-    string(TOLOWER "${_mf_cxx_id}" _mf_cxx_id_lower)
-    set(_mf_cxx_tag "${_mf_cxx_id_lower}-${_mf_cxx_version}")
-    unset(_mf_cxx_id_lower)
-endif()
-unset(_mf_cxx_id)
-unset(_mf_cxx_version)
-unset(_mf_cxx_ver)
-]])
-
+# (LTO bytecode here, .mod format there). MULTIFLOATS_CXX_TAG comes from
+# cmake/CxxCompilerTag.cmake, which also explains why the two tag
+# vocabularies are deliberately not unified.
 if(MULTIFLOATS_LTO_ON)
-    cmake_language(EVAL CODE "${_MF_CXX_DETECT_CODE}")
-    set(MULTIFLOATS_CXX_TAG "${_mf_cxx_tag}")
-    unset(_mf_cxx_tag)
     set_target_properties(multifloats PROPERTIES
         OUTPUT_NAME "multifloats-lto-${MULTIFLOATS_CXX_TAG}")
     message(STATUS
@@ -390,45 +316,21 @@ install(EXPORT multifloatsTargets
 #   3. Falls back to `multifloatsTargets-nolto.cmake` (the compiler-agnostic
 #      non-LTO build, which contains plain machine code and is portable).
 #   4. Errors out only if neither exists.
+#
+# Generated with plain configure_file(@ONLY) rather than
+# configure_package_config_file(): the selector resolves everything relative
+# to CMAKE_CURRENT_LIST_DIR, so it needs neither PATH_VARS nor the
+# @PACKAGE_INIT@ relocation preamble. (The Fortran Config does use the
+# helper — it has a PATH_VARS dependency on MULTIFLOATSF_SHARE_DIR.) @ONLY
+# also leaves the template's own ${…} references alone, which is what lets
+# the template be written as ordinary CMake instead of an escaped heredoc.
 include(CMakePackageConfigHelpers)
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/multifloatsConfig.cmake"
-"# multifloatsConfig.cmake — auto-generated, best-fit selector.
-# Tries an exact compiler-tag match first (LTO build), falls back to
-# the compiler-agnostic non-LTO build.
-${_MF_CXX_DETECT_CODE}
-set(_mf_targets \"\${CMAKE_CURRENT_LIST_DIR}/multifloatsTargets-lto-\${_mf_cxx_tag}.cmake\")
-if(NOT EXISTS \"\${_mf_targets}\")
-    set(_mf_targets \"\${CMAKE_CURRENT_LIST_DIR}/multifloatsTargets-nolto.cmake\")
-endif()
-if(NOT EXISTS \"\${_mf_targets}\")
-    file(GLOB _mf_available \"\${CMAKE_CURRENT_LIST_DIR}/multifloatsTargets-lto-*.cmake\")
-    set(_mf_avail_tags \"\")
-    foreach(_mf_f IN LISTS _mf_available)
-        get_filename_component(_mf_fn \"\${_mf_f}\" NAME)
-        # Strip per-config helpers (CMake generates <export>-<config>.cmake
-        # alongside the main file; only the main file is a compiler tag).
-        if(_mf_fn MATCHES \"-(noconfig|release|debug|relwithdebinfo|minsizerel)\\\\.cmake$\")
-            continue()
-        endif()
-        string(REGEX REPLACE \"^multifloatsTargets-lto-(.*)\\\\.cmake$\" \"\\\\1\" _mf_t \"\${_mf_fn}\")
-        list(APPEND _mf_avail_tags \"\${_mf_t}\")
-    endforeach()
-    list(SORT _mf_avail_tags)
-    list(JOIN _mf_avail_tags \", \" _mf_avail_list)
-    set(\${CMAKE_FIND_PACKAGE_NAME}_FOUND FALSE)
-    set(\${CMAKE_FIND_PACKAGE_NAME}_NOT_FOUND_MESSAGE
-        \"multifloats: no build matching compiler '\${_mf_cxx_tag}' and no portable non-LTO build installed. LTO tags available: [\${_mf_avail_list}]. Rebuild with the same compiler, or install a non-LTO build (-DMULTIFLOATS_USE_LTO=OFF).\")
-    unset(_mf_cxx_tag)
-    unset(_mf_targets)
-    unset(_mf_available)
-    unset(_mf_avail_tags)
-    unset(_mf_avail_list)
-    return()
-endif()
-include(\"\${_mf_targets}\")
-unset(_mf_cxx_tag)
-unset(_mf_targets)
-")
+set(MF_CXX_DETECT_CODE "${_MF_CXX_DETECT_CODE}")
+configure_file(
+    ${CMAKE_CURRENT_LIST_DIR}/../cmake/multifloatsConfig.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/multifloatsConfig.cmake
+    @ONLY)
+unset(MF_CXX_DETECT_CODE)
 # Version file so `find_package(multifloats <N> REQUIRED)` actually
 # enforces the requested major. SameMajorVersion: any installed N.x.x
 # satisfies a request for N (matching what MULTIFLOATS_ABI_VERSION ==

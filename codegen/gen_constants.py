@@ -2,20 +2,26 @@
 """Generate DD (double-double) polynomial coefficients for multifloats.
 
 Single source of truth for the polynomial and conversion constants
-used by include/multifloats/float64x2.h (C++) — the Fortran module no longer pulls
-any generated constants (its DD_* named constants are defined directly
-via the DD_CONST macro in fsrc/multifloats.fypp).
+used by the C++ kernels: the generated header is included only by
+src/multifloats_math.cc (and so by the src/float64x2/*.inc and
+src/complex64x2/*.inc kernels it pulls in), not by the public header.
+The Fortran module does not use any generated constants (its DD_* named
+constants are defined directly via the DD_CONST macro in
+fsrc/multifloats.fypp).
 
 Writes:
     src/dd_constants.hh — C++ inline constexpr arrays
 
 Usage:
     python3 codegen/gen_constants.py          # regenerate the header
-    python3 codegen/gen_constants.py --check  # verify without writing
+    python3 codegen/gen_constants.py --check  # verify without writing;
+                                              # exits 1 if the committed
+                                              # header is out of date
 
 Requirements: mpmath (pip install mpmath)
 """
 
+import io
 import os
 import re
 import sys
@@ -746,8 +752,9 @@ def collect_all():
             'in-house Taylor',
             'exp2 coefficients (ln2)^k/k!, k=0..15; input clamps; 257-entry 2^(k/256) table')
     # --- exp2 ---
-    # Degree bumped from 13 to 15 so the three-squaring cube reconstruction
-    # no longer amplifies Taylor-truncation error at the fit-interval edge.
+    # Degree 15. The DD exp2 kernel only needs a short prefix of these (the
+    # exp2_table lookup below leaves a residue |r| <= 1/512); the full-degree
+    # list is kept for the TD exp path.
     array_td('exp2_coefs', gen_exp2_coefs(16),
              'exp2: c[k] = (ln2)^k / k!, k=0..15. TD (~159 bits) for the '
              'TD exp path; the _hi/_lo pair alone matches the prior DD '
@@ -1532,6 +1539,9 @@ def write_cpp(groups, f):
                 f.write(f"    {', '.join(chunk)}{end}\n")
             f.write("\n")
 
+        else:
+            raise ValueError(f"write_cpp: unknown group kind {kind!r}")
+
 
 # =============================================================================
 # Verification
@@ -1577,20 +1587,39 @@ def main():
     print(f"Verified {n_checked} constants: max DD err {max_err:.3e}, "
           f"max TD err {max_err_td:.3e}", file=sys.stderr)
 
+    tolerance_ok = True
     if max_err > 1e-31:
         print("WARNING: some DD constants exceed 1e-31 relative error",
               file=sys.stderr)
+        tolerance_ok = False
     if max_err_td > 1e-47:
         print("WARNING: some TD constants exceed 1e-47 relative error",
               file=sys.stderr)
+        tolerance_ok = False
 
     if check_only:
-        print("Check-only mode, not writing files.", file=sys.stderr)
+        buf = io.StringIO()
+        write_cpp(groups, buf)
+        try:
+            with open(CPP_OUT) as f:
+                committed = f.read()
+        except OSError as e:
+            print(f"ERROR: cannot read {CPP_OUT}: {e}", file=sys.stderr)
+            sys.exit(1)
+        if buf.getvalue() != committed:
+            print(f"ERROR: {CPP_OUT} is out of date; "
+                  "rerun codegen/gen_constants.py", file=sys.stderr)
+            sys.exit(1)
+        if not tolerance_ok:
+            sys.exit(1)
+        print(f"Check-only mode: {CPP_OUT} is up to date.", file=sys.stderr)
         return
 
     with open(CPP_OUT, 'w') as f:
         write_cpp(groups, f)
     print(f"Wrote {CPP_OUT}", file=sys.stderr)
+    if not tolerance_ok:
+        sys.exit(1)
 
 
 if __name__ == '__main__':

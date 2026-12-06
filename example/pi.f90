@@ -11,5 +11,5 @@ program pi_example
   x  = real64x2(1.0_dp)
   pi = atan(x) * 4                             ! π to ~106 bits
   print '(a,2es24.17)', "pi limbs = ", pi%limbs(1), pi%limbs(2)
-  print *, pi                                  ! defined I/O: ~32 digits
+  print *, pi                                  ! defined I/O (~32 digits with REAL(16))
 end program pi_example

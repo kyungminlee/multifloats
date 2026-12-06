@@ -8,10 +8,11 @@
  *     header-inline `multifloats::float64x2` class, <cmath>-style free
  *     functions, and the `std::complex<float64x2>` specializations.
  *
- * All DD math functions are defined as extern "C" in multifloats_math.cc.
- * They follow the libc / libquadmath convention: type suffix on the
- * function name (sindd, logdd, cexpdd) — mirroring `sinf`/`sinq`, `cexpf`/
- * `csinq`.
+ * All DD math functions are also exported as extern "C" symbols from
+ * multifloats_math.cc. They follow the libc / libquadmath convention: type
+ * suffix on the function name (sindd, logdd, cexpdd) — mirroring
+ * `sinf`/`sinq`, `cexpf`/`csinq`. The `*dd` symbols are thin shims around
+ * the `multifloats::NAME` C++ kernels, not the other way round.
  */
 #pragma once
 
@@ -27,7 +28,7 @@
  * an exported symbol. Additive changes (new *dd functions) keep the same
  * version. Callers can gate on this at compile time:
  *     #if !defined(MULTIFLOATS_ABI_VERSION) || MULTIFLOATS_ABI_VERSION < 2
- *     #error "multifloats 2.x required"
+ *     #error "multifloats ABI version 2 or later required"
  *     #endif
  */
 #define MULTIFLOATS_ABI_VERSION 2
@@ -114,8 +115,9 @@ constexpr void two_prod(T a, T b, T &prod, T &err) {
  *
  * Two IEEE-754 binary64 limbs. A canonical value satisfies
  * |limbs[1]| <= ulp(limbs[0])/2, giving ~104 bits of significand. Binary ops
- * are inlined as C++ constexpr members; transcendentals delegate to the
- * extern "C" `*dd` kernels defined in multifloats_math.cc.
+ * are inlined as C++ constexpr members; transcendentals are out-of-line
+ * `multifloats::NAME` kernels defined in multifloats_math.cc (the extern "C"
+ * `*dd` symbols are shims around those).
  *
  * Layout is identical under C and C++; the Fortran `bind(c)` interop layer
  * assumes two back-to-back doubles (four for complex64x2).
@@ -588,9 +590,8 @@ MULTIFLOATS_API complex64x2 cdivdd(complex64x2 a, complex64x2 b);
  * libquadmath cexpq/clogq/csqrtq/...). Where the classic formula needs
  * both sin(y) and cos(y) or both sinh(y) and cosh(y), these use the fused
  * kernels internally so one range-reduction + Taylor pair covers both.
- * Precision and speed have been measured; the std::complex<float64x2>
- * specializations below delegate here where specialization wins (exp, sin,
- * cos, tan, sinh, cosh, tanh, atanh, acos). */
+ * These `c*dd` symbols are shims around the C++ kernels that also back
+ * the std::complex<float64x2> specializations further down. */
 /// @brief Complex base-e exponential.
 MULTIFLOATS_API complex64x2 cexpdd(complex64x2 z);
 /// @brief Complex `exp(z) - 1`, accurate for small `z`.
@@ -604,6 +605,13 @@ MULTIFLOATS_API complex64x2 clog10dd(complex64x2 z);
 /// @brief Complex `log(1 + z)`, accurate for small `z`.
 MULTIFLOATS_API complex64x2 clog1pdd(complex64x2 z);
 /// @brief Complex power, `z**w`.
+///
+/// A zero base gives 0 for `Re(w) > 0` (imaginary part `+0` when
+/// `Im(w) < 0`, `-0` otherwise), `Inf + NaN i` for `Re(w) < 0`, and NaN
+/// otherwise, as glibc `cpow` and libquadmath `cpowq` do. The signs of the
+/// base's zeros are ignored, so for an exponent with an infinite component
+/// the result can differ from `cpowq`, which returns NaN for some
+/// sign combinations there.
 MULTIFLOATS_API complex64x2 cpowdd(complex64x2 z, complex64x2 w);
 /// @brief Complex square root (principal branch).
 MULTIFLOATS_API complex64x2 csqrtdd(complex64x2 z);
@@ -1475,8 +1483,7 @@ inline constexpr bool signbit(float64x2 const &x) {
 
 /// @brief True if `x` is finite.
 inline constexpr bool isfinite(float64x2 const &x) {
-  // A DD with finite hi and non-finite lo is classified non-finite — this
-  // matters for the operator+ short-circuit.
+  // A DD with finite hi and non-finite lo is classified non-finite.
   for (std::size_t i = 0; i < 2; ++i) {
     if (!std::isfinite(x.limbs[i])) return false;
   }
@@ -1511,9 +1518,15 @@ inline constexpr int fpclassify(float64x2 const &x) {
 inline constexpr float64x2 ldexp(float64x2 const &x, int n) {
   // Build the power-of-two scale once; multiplication by an exact power of
   // two is exact for every limb (no rounding, no renorm), avoiding the
-  // two library calls of std::ldexp.
-  double scale = std::ldexp(1.0, n);
-  return {x.limbs[0] * scale, x.limbs[1] * scale};
+  // two library calls of std::ldexp. That only works while 2**n is itself a
+  // normal double: outside [-1022, 1023] the scale over/underflows even when
+  // x * 2**n is representable (e.g. ldexp(2**-1000, 1500)), so scale each
+  // limb with std::ldexp there.
+  if (n >= -1022 && n <= 1023) {
+    double scale = std::ldexp(1.0, n);
+    return {x.limbs[0] * scale, x.limbs[1] * scale};
+  }
+  return {std::ldexp(x.limbs[0], n), std::ldexp(x.limbs[1], n)};
 }
 
 /// @brief Scale by a power of two, `x * 2**n`.
@@ -1626,6 +1639,9 @@ inline constexpr float64x2 round(float64x2 const &x) {
   return r;
 }
 
+// NOTE: the half-integer fix-up below assumes round-to-nearest (ties to
+// even). Under a directed rounding mode the result can be off by one when
+// hi is a half-integer and lo is nonzero.
 /// @brief Round to integer in the current rounding mode, without raising inexact.
 inline constexpr float64x2 nearbyint(float64x2 const &x) {
   if (x.limbs[0] == 0.0 && x.limbs[1] == 0.0) return x;  // preserve ±0 (rint/roundeven inherit)
@@ -1657,6 +1673,8 @@ inline constexpr float64x2 rint(float64x2 const &x) { return nearbyint(x); }
 // unspecified value. C23 leaves that value unspecified; here it is
 // INTMAX_MIN from fromfp / fromfpx and **0** from ufromfp / ufromfpx —
 // do not test for UINTMAX_MAX. NaN and infinity take the same path.
+// `width` is clamped to 63 bits (0 or anything larger is treated as 63),
+// so values needing a full 64-bit result are reported as out of range.
 // The *fpx variants — not the plain ones — additionally raise FE_INEXACT
 // when the rounding actually moved the value.
 //
@@ -1773,7 +1791,6 @@ inline uintmax_t ufromfpx(float64x2 const &x, int rnd, unsigned int width) {
 // caller running under FE_DOWNWARD still gets ties-to-even.
 /// @brief Round to nearest integer, ties to even (C23 `roundeven`).
 inline float64x2 roundeven(float64x2 const &x) {
-#if defined(__cplusplus) && __cplusplus >= 201703L
   // Save / restore FE rounding mode around the kernel call. constexpr
   // can't reach fegetround/fesetround so this overload is non-constexpr.
   int saved = std::fegetround();
@@ -1781,9 +1798,6 @@ inline float64x2 roundeven(float64x2 const &x) {
   float64x2 r = nearbyint(x);
   if (saved != FE_TONEAREST) std::fesetround(saved);
   return r;
-#else
-  return nearbyint(x);
-#endif
 }
 
 namespace detail {
@@ -1877,9 +1891,22 @@ inline constexpr float64x2 nextafter(float64x2 const &x, float64x2 const &y) {
     double step = std::numeric_limits<double>::denorm_min();
     return (x < y) ? float64x2(step) : float64x2(-step);
   }
-  double ulp = std::nextafter(ax, inf) - ax;
+  // Range ends mirror std::nextafter on double, with (DBL_MAX, 0) as the
+  // largest finite value: an infinity steps inward to it, and it steps
+  // outward to infinity.
+  double dmax = std::numeric_limits<double>::max();
+  if (ax == inf) return float64x2(std::copysign(dmax, x.limbs[0]));
+  // At |hi| == DBL_MAX the gap above is not finite; DBL_MAX is not a power
+  // of two, so the gap below is the same ulp.
+  double ulp = (ax == dmax) ? ax - std::nextafter(ax, 0.0)
+                            : std::nextafter(ax, inf) - ax;
   double eps = std::ldexp(ulp, -53);
-  return (x < y) ? x + float64x2(eps) : x - float64x2(eps);
+  float64x2 r = (x < y) ? x + float64x2(eps) : x - float64x2(eps);
+  if (std::abs(r.limbs[0]) == dmax && r.limbs[1] != 0.0 &&
+      std::signbit(r.limbs[1]) == std::signbit(r.limbs[0])) {
+    return float64x2(std::copysign(inf, r.limbs[0]));
+  }
+  return r;
 }
 
 /// @brief Next representable double-double after `x` toward `y`.
@@ -1893,11 +1920,12 @@ inline constexpr float64x2 nexttoward(float64x2 const &x, float64x2 const &y) {
 // carries, and the lo limb carries no NaN payload at all (any non-NaN
 // canonical DD has a finite normalized lo).
 
-// Always returns the input — DD has no non-canonical encoding for
-// finite values (the lo-limb invariant |lo| <= 0.5 ulp(hi) is always
-// maintained internally). NaN canonicalization is delegated to the
-// underlying double: a sNaN hi becomes a qNaN.
-/// @brief Canonicalize `x` to renormalized limbs (C23 `canonicalize`).
+// Returns non-NaN input unchanged: the limbs are NOT renormalized, so a
+// hand-built value that violates |lo| <= 0.5 ulp(hi) comes back as-is
+// (values produced by this library already satisfy the invariant). NaN
+// canonicalization is delegated to the underlying double: a sNaN hi
+// becomes a qNaN.
+/// @brief C23 `canonicalize`: quiets a NaN, returns anything else unchanged.
 inline constexpr float64x2 canonicalize(float64x2 const &x) {
   if (std::isnan(x.limbs[0])) {
     float64x2 r;
@@ -1911,7 +1939,7 @@ inline constexpr float64x2 canonicalize(float64x2 const &x) {
 // Signaling-equal predicate. multifloats does not distinguish sNaN /
 // qNaN at the public API level (every NaN we emit is qNaN), so this
 // is functionally `a == b`. Provided for C23 conformance.
-/// @brief Signaling equality `x == y`, raising invalid for NaN (C23 `iseqsig`).
+/// @brief C23 `iseqsig`; equivalent to `x == y` here (does not raise invalid for NaN).
 inline constexpr bool iseqsig(float64x2 const &a, float64x2 const &b) {
   return a == b;
 }
@@ -1949,7 +1977,7 @@ inline bool totalordermag(float64x2 const &a, float64x2 const &b) {
 // NaN payload extraction / injection. For DD we route through the
 // leading limb's IEEE-754 NaN payload. setpayload returns 0 on
 // success (matching libm convention), 1 on failure (payload too
-// large to fit in the available NaN bits, or x not finite).
+// large to fit in the available NaN bits).
 /// @brief Extract the payload of the NaN `x` (C23 `getpayload`).
 inline float64x2 getpayload(float64x2 const &x) {
   if (!std::isnan(x.limbs[0])) return float64x2();
@@ -2091,12 +2119,6 @@ inline constexpr float64x2 modulo(float64x2 const &x, float64x2 const &y) {
 // Integer-exponent power via exponentiation-by-squaring. Returns exact
 // 1 for n == 0 (including for 0**0, matching C pow and Fortran). For
 // n < 0 returns 1 / powi(base, -n), adding one DD division at the end.
-// C23 pown: integer-exponent power. Identical kernel to powi (defined
-// just below) — kept as a separate name so callers using the standard
-// C23 spelling do not need to know the multifloats-internal alias.
-/// @brief Integer power `x**n` (C23 `pown`).
-inline constexpr float64x2 pown(float64x2 base, int n);
-
 /// @brief Integer power `x**n` by exponentiation-by-squaring.
 inline constexpr float64x2 powi(float64x2 base, int n) {
   if (n == 0) return float64x2(1.0);
@@ -2125,6 +2147,10 @@ inline constexpr float64x2 powi(float64x2 base, int n) {
   return neg ? (float64x2(1.0) / result) : result;
 }
 
+// C23 pown: integer-exponent power. Identical kernel to powi — kept as a
+// separate name so callers using the standard C23 spelling do not need to
+// know the multifloats-internal alias.
+/// @brief Integer power `x**n` (C23 `pown`).
 inline constexpr float64x2 pown(float64x2 base, int n) { return powi(base, n); }
 
 /// @brief IEEE 754 remainder of `x / y` (round-to-nearest quotient).
@@ -2182,22 +2208,10 @@ inline constexpr float64x2 lerp(float64x2 const &a, float64x2 const &b,
 }
 
 // =============================================================================
-// detail:: inline helpers for DD polynomial evaluation
-//
-// These are used both by the extern "C" implementations in multifloats_math.cc
-// and by the header-only helpers (sqrt, trunc, etc.).
-// =============================================================================
-
-// Nothing of multifloats::detail is declared in this header: the DD kernels'
-// polynomial and conversion constants come from dd_constants.hh, and the
-// horner / neval / deval evaluators live in src/float64x2/poly.inc — both
-// included only by multifloats_math.cc, where every call site is, so
-// inlining decisions are unchanged and the header stays ~250 lines lighter.
-
-// =============================================================================
 // Roots
 // =============================================================================
 
+/// @brief Square root.
 inline constexpr float64x2 sqrt(float64x2 const &x) {
   double c = std::sqrt(x.limbs[0]);
   // Bail on 0, -0, negative, NaN, +Inf — the refinement step would compute
@@ -2389,7 +2403,9 @@ float64x2 atan2pi (float64x2 const &y, float64x2 const &x);
 
 // Fused sincos / sinhcosh. One range-reduction + Taylor pair produces both
 // outputs, roughly halving the transcendental cost when both are needed.
+/// @brief Sine and cosine of `x` in one call (`s = sin(x)`, `c = cos(x)`).
 void sincos   (float64x2 const &x, float64x2 &s, float64x2 &c);
+/// @brief Hyperbolic sine and cosine of `x` in one call (`s = sinh(x)`, `c = cosh(x)`).
 void sinhcosh (float64x2 const &x, float64x2 &s, float64x2 &c);
 
 // Hyperbolic
@@ -2440,7 +2456,9 @@ float64x2 y1 (float64x2 const &x);
 float64x2 jn (int n, float64x2 const &x);
 /// @brief Bessel function of the second kind, integer order `n`.
 float64x2 yn (int n, float64x2 const &x);
+/// @brief Bessel functions of the first kind for orders `n1..n2`, written to `out[0..n2-n1]`.
 void      jn (int n1, int n2, float64x2 const &x, float64x2 *out);
+/// @brief Bessel functions of the second kind for orders `n1..n2`, written to `out[0..n2-n1]`.
 void      yn (int n1, int n2, float64x2 const &x, float64x2 *out);
 
 // =============================================================================
@@ -2508,12 +2526,15 @@ static_assert(std::is_trivially_copyable<float64x2>::value,
 //   • 0  — renormalize only at the very end (cheapest; drifts on very large k).
 //   • N>0 — two_sum every N reductions, keeping `lo` bounded. Matches
 //           DD_FMA_RENORM_INTERVAL in the Fortran layer.
+/// @brief Matrix-matrix product `c = a * b` (`a` is m-by-k, `b` is k-by-n, column-major).
 void matmul_mm(float64x2 const *a, float64x2 const *b, float64x2 *c,
                std::int64_t m, std::int64_t k, std::int64_t n,
                std::int64_t renorm_interval = 0);
+/// @brief Matrix-vector product `y = a * x` (`a` is m-by-k, column-major).
 void matmul_mv(float64x2 const *a, float64x2 const *x, float64x2 *y,
                std::int64_t m, std::int64_t k,
                std::int64_t renorm_interval = 0);
+/// @brief Vector-matrix product `y = x * b` (`b` is k-by-n, column-major).
 void matmul_vm(float64x2 const *x, float64x2 const *b, float64x2 *y,
                std::int64_t k, std::int64_t n,
                std::int64_t renorm_interval = 0);
@@ -2569,7 +2590,7 @@ to_chars(char *first, char *last, float64x2 const &value,
 /// @brief `to_chars` with scientific format and the default 32-digit precision.
 inline std::to_chars_result
 to_chars(char *first, char *last, float64x2 const &value) noexcept {
-  return to_chars(first, last, value, std::chars_format::scientific, 32);
+  return to_chars(first, last, value, std::chars_format::scientific);
 }
 
 /// @brief Format `x` as a scientific-notation `std::string` (`precision`
@@ -2603,7 +2624,7 @@ std::ostream &operator<<(std::ostream &os, float64x2 const &x);
 // std::conj / std::real / std::imag ride the generic <complex> template
 // unchanged — they compile to componentwise limb ops already. The
 // Kind-D overloads that don't have std:: free functions (log1p, log2,
-// expm1, sinpi, cospi) live in `namespace multifloats` below.
+// log10, expm1, sinpi, cospi) live in `namespace multifloats` below.
 
 namespace std {
 

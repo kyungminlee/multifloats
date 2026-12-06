@@ -22,6 +22,11 @@ program multifloat_test
   call test_sinpi_cospi_precision()
   call test_cdd_matmul_dot()
   call test_compensated_reductions()
+  call test_cdd_pow()
+  call test_nearest()
+  call test_modulo()
+  call test_sum_renormalized()
+  call test_formatted_read()
 
   if (num_errors == 0) then
     print *, "-------------------------------"
@@ -69,8 +74,7 @@ contains
     qa = real(a%limbs(1), 16) + real(a%limbs(2), 16)
     qb = real(b_h, 16) + real(b_l, 16)
     ! Double-double has ~106 bits. relative error should be ~1e-32.
-    ! NR refinement for sqrt/log can be slightly less accurate.
-    ! 1e-16 is safe for these functions in this test suite.
+    ! The 1e-35 absolute floor covers expected values of exactly zero.
     if (abs(qa - qb) > abs(qb)*1e-32 .and. abs(qa - qb) > 1e-35) then
        print *, "ASSERT_APPROX FAILED: ", msg
        print *, "  Expected: ", b_h, b_l
@@ -443,8 +447,8 @@ contains
   end subroutine
 
   subroutine test_overflow_paths()
-    ! After P1, overflow / pole paths return IEEE infinity rather than
-    ! huge(0.0_dp). These assertions catch the regression.
+    ! Overflow / pole paths return IEEE infinity rather than
+    ! huge(0.0_dp).
     type(real64x2) :: a, r
     double precision :: inf
 
@@ -600,6 +604,185 @@ contains
     type(real64x2), intent(in) :: a
     res = ieee_is_finite(a%limbs(1)) .and. ieee_is_finite(a%limbs(2))
   end function
+
+  subroutine test_cdd_pow()
+    ! complex ** complex goes through the C kernel cpowdd.
+    type(cmplx64x2) :: z, w, r, zero
+    complex(16) :: qz, qw, qr, got
+    ! volatile: gfortran folds a constant 0 ** w to (0, +0) at compile
+    ! time, while the runtime (libquadmath cpowq) result has a signed zero.
+    complex(16), volatile :: qzero, qexp
+    z%re = real64x2(1.5d0);  z%im = real64x2(0.5d0)
+    w%re = real64x2(0.25d0); w%im = real64x2(-1.25d0)
+    qz = cmplx(1.5_16, 0.5_16, 16)
+    qw = cmplx(0.25_16, -1.25_16, 16)
+    qr = qz ** qw
+    r = z ** w
+    got = cmplx(real(r%re%limbs(1), 16) + real(r%re%limbs(2), 16), &
+                real(r%im%limbs(1), 16) + real(r%im%limbs(2), 16), 16)
+    call assert(abs(got - qr) <= abs(qr) * 1e-29_16, "cdd ** cdd matches qp")
+
+    ! 0 ** w with Re(w) > 0 is exactly zero.
+    zero%re = real64x2(0.0d0); zero%im = real64x2(0.0d0)
+    w%re = real64x2(2.0d0); w%im = real64x2(1.0d0)
+    r = zero ** w
+    call assert(r%re%limbs(1) == 0.0d0 .and. r%re%limbs(2) == 0.0d0 .and. &
+                r%im%limbs(1) == 0.0d0 .and. r%im%limbs(2) == 0.0d0, &
+                "cdd 0 ** (2+i) == 0")
+    ! ... and its imaginary zero is signed like native complex(16) at
+    ! run time: -0 unless aimag(w) < 0.
+    qzero = (0.0_16, 0.0_16); qexp = (2.0_16, 1.0_16)
+    qr = qzero ** qexp
+    call assert(sign(1.0d0, r%im%limbs(1)) == sign(1.0_16, aimag(qr)) .and. &
+                sign(1.0d0, r%re%limbs(1)) == sign(1.0_16, real(qr)), &
+                "cdd 0 ** (2+i) zero signs match qp")
+    w%re = real64x2(2.0d0); w%im = real64x2(-1.0d0)
+    r = zero ** w
+    qexp = (2.0_16, -1.0_16)
+    qr = qzero ** qexp
+    call assert(sign(1.0_16, aimag(qr)) > 0.0_16, "qp 0 ** (2-i) has +0 imag")
+    call assert(r%re%limbs(1) == 0.0d0 .and. r%im%limbs(1) == 0.0d0 .and. &
+                sign(1.0d0, r%im%limbs(1)) == sign(1.0_16, aimag(qr)) .and. &
+                sign(1.0d0, r%re%limbs(1)) == sign(1.0_16, real(qr)), &
+                "cdd 0 ** (2-i) zero signs match qp")
+
+    ! Other exponents mirror native complex: Inf + NaN i for Re(w) < 0,
+    ! NaN otherwise (including 0 ** 0).
+    w%re = real64x2(-2.0d0); w%im = real64x2(1.0d0)
+    r = zero ** w
+    call assert(is_inf(r%re%limbs(1)) .and. r%re%limbs(1) > 0.0d0 .and. &
+                ieee_is_nan(r%im%limbs(1)), "cdd 0 ** (-2+i) == Inf + NaN i")
+    w%re = real64x2(0.0d0); w%im = real64x2(0.0d0)
+    r = zero ** w
+    call assert(ieee_is_nan(r%re%limbs(1)) .and. ieee_is_nan(r%im%limbs(1)), &
+                "cdd 0 ** 0 is NaN")
+    w%re = real64x2(0.0d0); w%im = real64x2(1.0d0)
+    r = zero ** w
+    call assert(ieee_is_nan(r%re%limbs(1)) .and. ieee_is_nan(r%im%limbs(1)), &
+                "cdd 0 ** i is NaN")
+  end subroutine
+
+  subroutine test_nearest()
+    ! nearest steps one double-double ulp, not one ulp of the leading limb.
+    type(real64x2) :: x, up, dn, back, one, zero
+    double precision :: inf
+    inf = ieee_value(1.0d0, ieee_positive_inf)
+    one = real64x2(1.0d0)
+    zero = real64x2(0.0d0)
+
+    ! A value with a non-zero low limb.
+    x = real64x2(1.0d0) / real64x2(3.0d0)
+    call assert(x%limbs(2) /= 0.0d0, "nearest: test input has a low limb")
+    up = nearest(x, one)
+    dn = nearest(x, -one)
+    call assert(up > x, "nearest(x, +1) > x")
+    call assert(dn < x, "nearest(x, -1) < x")
+    call assert(up%limbs(1) == x%limbs(1), "nearest(x, +1) keeps the leading limb")
+    back = nearest(up, -one)
+    call assert(back == x, "nearest(nearest(x, +1), -1) == x")
+    back = nearest(dn, one)
+    call assert(back == x, "nearest(nearest(x, -1), +1) == x")
+
+    ! Zero steps to the smallest subnormal of the matching sign.
+    up = nearest(zero, one)
+    call assert(up%limbs(1) == tiny(1.0d0) * epsilon(1.0d0) .and. &
+                up%limbs(2) == 0.0d0, "nearest(0, +1) is the smallest subnormal")
+    dn = nearest(zero, -one)
+    call assert(dn%limbs(1) == -tiny(1.0d0) * epsilon(1.0d0) .and. &
+                dn%limbs(2) == 0.0d0, "nearest(0, -1) is the smallest negative subnormal")
+
+    ! Large magnitudes round-trip too.
+    x = real64x2(huge(1.0d0) / 2)
+    dn = nearest(x, -one)
+    call assert(dn < x .and. ieee_is_finite(dn%limbs(1)), "nearest(huge/2, -1) < huge/2")
+    back = nearest(dn, one)
+    call assert(back == x, "nearest(nearest(huge/2, -1), +1) == huge/2")
+
+    ! huge itself steps down to a finite value and up to +inf.
+    x = real64x2(huge(1.0d0))
+    dn = nearest(x, -one)
+    call assert(dn < x .and. ieee_is_finite(dn%limbs(1)), "nearest(huge, -1) is finite and < huge")
+    up = nearest(x, one)
+    call assert(is_inf(up%limbs(1)) .and. up%limbs(1) > 0.0d0, "nearest(huge, +1) == +inf")
+    back = nearest(dn, one)
+    call assert(back == x, "nearest(nearest(huge, -1), +1) == huge")
+    call assert(dn%limbs(1) == huge(1.0d0) .and. dn%limbs(2) < 0.0d0, &
+                "nearest(huge, -1) steps one DD ulp")
+
+    ! An infinity stepped further out stays put; stepped inward it
+    ! lands on +/-huge.
+    x = real64x2(inf)
+    up = nearest(x, one)
+    call assert(is_inf(up%limbs(1)) .and. up%limbs(1) > 0.0d0, "nearest(+inf, +1) == +inf")
+    dn = nearest(x, -one)
+    call assert(dn%limbs(1) == huge(1.0d0) .and. dn%limbs(2) == 0.0d0, "nearest(+inf, -1) == huge")
+    x = real64x2(-inf)
+    dn = nearest(x, -one)
+    call assert(is_inf(dn%limbs(1)) .and. dn%limbs(1) < 0.0d0, "nearest(-inf, -1) == -inf")
+    up = nearest(x, one)
+    call assert(up%limbs(1) == -huge(1.0d0) .and. up%limbs(2) == 0.0d0, "nearest(-inf, +1) == -huge")
+  end subroutine
+
+  subroutine test_modulo()
+    ! modulo is the floored remainder: the result takes the sign of p.
+    type(real64x2) :: r
+    r = modulo(real64x2(5.5d0), real64x2(2.0d0))
+    call assert_eq(r, 1.5d0, 0.0d0, "modulo(5.5, 2)")
+    r = modulo(real64x2(-5.5d0), real64x2(2.0d0))
+    call assert_eq(r, 0.5d0, 0.0d0, "modulo(-5.5, 2)")
+    r = modulo(real64x2(5.5d0), real64x2(-2.0d0))
+    call assert_eq(r, -0.5d0, 0.0d0, "modulo(5.5, -2)")
+    r = modulo(real64x2(-5.5d0), real64x2(-2.0d0))
+    call assert_eq(r, -1.5d0, 0.0d0, "modulo(-5.5, -2)")
+    r = modulo(real64x2(6.0d0), real64x2(-2.0d0))
+    call assert(r%limbs(1) == 0.0d0 .and. r%limbs(2) == 0.0d0, "modulo(6, -2) == 0")
+  end subroutine
+
+  subroutine test_sum_renormalized()
+    ! The final renormalization of the whole-array sum must not assume
+    ! the running total dominates the running error term. Here the total
+    ! ends at 1e-30 while the error term holds 1.
+    type(real64x2) :: a(4), s, sd(1)
+    type(real64x2) :: a2(4, 1)
+    a(1) = real64x2(1.0d0)
+    a(2) = real64x2(1.0d100)
+    a(3) = real64x2(-1.0d100)
+    a(4) = real64x2(1.0d-30)
+    s = sum(a)
+    call assert(s%limbs(1) == 1.0d0 .and. s%limbs(2) == 1.0d-30, &
+                "sum([1, 1e100, -1e100, 1e-30]) keeps the 1e-30")
+    a2(:, 1) = a
+    sd = sum(a2, dim=1)
+    call assert(s%limbs(1) == sd(1)%limbs(1) .and. s%limbs(2) == sd(1)%limbs(2), &
+                "sum(array) and sum(array, dim) agree limb for limb")
+  end subroutine
+
+  subroutine test_formatted_read()
+    ! Defined formatted input goes through real(16) and from_qp.
+    type(real64x2) :: x
+    character(len=64) :: buf
+    integer :: ios
+    real(16) :: q
+
+    buf = "0.1234567890123456789012345678901234"
+    read(buf, *, iostat=ios) x
+    call assert(ios == 0, "list-directed read: iostat")
+    read(buf, *) q
+    call assert_approx_qp(x, q, "list-directed read: value")
+    call assert(abs(x%limbs(2)) <= spacing(x%limbs(1)) / 2, "list-directed read: normalized")
+
+    buf = "Inf"
+    read(buf, *, iostat=ios) x
+    call assert(ios == 0, "read Inf: iostat")
+    call assert(is_inf(x%limbs(1)) .and. x%limbs(1) > 0.0d0, "read Inf: leading limb")
+    call assert(x%limbs(2) == 0.0d0, "read Inf: low limb is zero, not NaN")
+
+    buf = "-Inf"
+    read(buf, *, iostat=ios) x
+    call assert(ios == 0, "read -Inf: iostat")
+    call assert(is_inf(x%limbs(1)) .and. x%limbs(1) < 0.0d0, "read -Inf: leading limb")
+    call assert(x%limbs(2) == 0.0d0, "read -Inf: low limb is zero, not NaN")
+  end subroutine
 
   subroutine dd_renormalize(a)
     type(real64x2), intent(inout) :: a

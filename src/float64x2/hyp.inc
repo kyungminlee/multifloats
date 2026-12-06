@@ -2,10 +2,7 @@
 float64x2 sinh(float64x2 const &x) {
   if (x.limbs[0] == 0.0 && x.limbs[1] == 0.0) return x;  // odd fn: preserve ±0
   if (!std::isfinite(x.limbs[0])) {
-    float64x2 r;
-    r.limbs[0] = std::sinh(x.limbs[0]);
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(std::sinh(x.limbs[0]));
   }
   if (std::abs(x.limbs[0]) < 0.5) {
     // 13-term Taylor: x * (1 + x²/6 + x⁴/120 + ... + x²⁴/25!).
@@ -20,10 +17,7 @@ float64x2 sinh(float64x2 const &x) {
 
 float64x2 cosh(float64x2 const &x) {
   if (!std::isfinite(x.limbs[0])) {
-    float64x2 r;
-    r.limbs[0] = std::cosh(x.limbs[0]);
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(std::cosh(x.limbs[0]));
   }
   float64x2 e = exp(x);
   float64x2 ei = exp(-x);
@@ -35,8 +29,8 @@ float64x2 cosh(float64x2 const &x) {
 // for call sites that need both (e.g. complex sin/cos/sinh/cosh).
 void sinhcosh(float64x2 const &x, float64x2 &s, float64x2 &c) {
   if (!std::isfinite(x.limbs[0])) {
-    s.limbs[0] = std::sinh(x.limbs[0]); s.limbs[1] = 0.0;
-    c.limbs[0] = std::cosh(x.limbs[0]); c.limbs[1] = 0.0;
+    s = float64x2(std::sinh(x.limbs[0]));
+    c = float64x2(std::cosh(x.limbs[0]));
     return;
   }
   if (x.limbs[0] == 0.0 && x.limbs[1] == 0.0) {  // sinh(±0)=±0 (odd), cosh(±0)=1
@@ -63,10 +57,7 @@ void sinhcosh(float64x2 const &x, float64x2 &s, float64x2 &c) {
 float64x2 tanh(float64x2 const &x) {
   if (x.limbs[0] == 0.0 && x.limbs[1] == 0.0) return x;  // odd fn: preserve ±0
   if (!std::isfinite(x.limbs[0])) {
-    float64x2 r;
-    r.limbs[0] = std::tanh(x.limbs[0]);
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(std::tanh(x.limbs[0]));
   }
   // For |x| ≥ 38, 2·exp(-2|x|) < 2⁻¹⁰⁹ ≈ 0.16 · ulp_dd(1), so tanh(x)
   // rounds to ±1 to full DD. (At |x| = 37, 2·exp(-74) ≈ 1.5 · ulp_dd(1),

@@ -6,6 +6,72 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Dates are ISO-8601 UTC.
 
+## [0.13.0] — 2026-12-06
+
+Numeric behavior changes at edge cases only: complex `pow` of a zero base,
+`nextafter` at the ends of the range, `ldexp` / `scalbn` with `|n| > 1022`,
+and Fortran `nearest`, `sum(array)` and formatted `read` of `Inf`. Results
+for ordinary arguments are unchanged — the seeded fuzz, crosscheck, MPFR and
+Boost comparison outputs are byte-identical to 0.12.0. The ABI is unchanged.
+
+### Fixed
+
+- **Complex `pow` of a zero base** (`cpowdd`, `std::pow`) returned zero for
+  every exponent, including `0^0` and `0^(-1)`. It now matches glibc `cpow`,
+  libquadmath `cpowq` and native Fortran complex `**`: zero for `Re(w) > 0`
+  (with their signed imaginary zero: `+0` when `Im(w) < 0`, `-0` otherwise),
+  `Inf + NaN i` for `Re(w) < 0`, NaN otherwise. The match is exact for
+  exponents with finite or NaN components; for an exponent with an infinite
+  component `cpowq`'s result depends on the signs of the base's zeros, which
+  the kernel ignores (see the comment above `pow` in
+  `src/complex64x2/std.inc`).
+
+- **`nextafter` at the range ends.** `nextafter(DBL_MAX, -inf)` returned
+  `-Inf` and `nextafter(±inf, ∓inf)` returned NaN. As with `double`, an
+  infinity now steps inward to `±(DBL_MAX, 0)`, which steps outward to
+  infinity and inward by one double-double ulp.
+
+- **Fortran `complex ** complex` now calls the C kernel `cpowdd`** instead of
+  a second `exp(w * log(z))` implementation in Fortran. A zero base
+  therefore follows the entry above.
+
+- **Fortran `nearest` steps one double-double ulp.** It used to step the
+  leading limb by one `double` ulp and zero the low limb — a move about 2^53
+  times too large that also discarded the low limb of its argument. It now
+  delegates to `nextafterdd` toward ±Inf, so
+  `nearest(nearest(x, 1), -1) == x`.
+
+- **Fortran `sum(array)` renormalizes with a full two-sum.** The whole-array
+  form finished with a fast two-sum that assumes the running total dominates
+  the accumulated error term; after heavy cancellation that does not hold and
+  low-order bits were dropped. It now matches `sum(array, dim)`.
+
+- **Fortran formatted `read` of `Inf`** into `real64x2` or `cmplx64x2` no
+  longer leaves NaN in the low limb. The split goes through `from_qp`, the
+  same conversion assignment from `real(16)` uses.
+
+- `ldexp` / `scalbn` no longer overflow or underflow spuriously when
+  `|n| > 1022` but the result is representable.
+
+### Changed
+
+- Fortran `modulo` delegates to the C kernel `modulodd` instead of
+  re-deriving the floored remainder from `fmoddd`. Results are unchanged.
+
+- `codegen/gen_constants.py --check` compares the header against the output
+  of the same writer the write mode uses, and both modes exit non-zero when
+  a generated constant misses its tolerance. The symbol-audit scripts fail
+  on an empty symbol list instead of passing vacuously.
+
+- The Linux non-LTO release tarball is installed from `build/src`, so it no
+  longer carries the Fortran package Config and sources without a Fortran
+  library to go with them. The combined per-platform tarball is unaffected.
+
+- Internal cleanup from a second code-smell pass over the kernels, the
+  Fortran template and the tests (named constants, a table-driven Fortran
+  dispatch, `cdd` `findloc` generated from the `dd` template), and the fuzz
+  generator's documented input mix now matches what it draws.
+
 ## [0.12.0] — 2026-08-03
 
 Numeric results are unchanged on every platform this project has ever built

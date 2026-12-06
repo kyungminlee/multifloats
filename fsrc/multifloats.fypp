@@ -1,9 +1,10 @@
 #! multifloats.fypp — Float64x2 multifloats module (generated with fypp)
 #!
-#! The public generic interface is inherited from the mock scaffold, but the
-#! core Float64x2 arithmetic uses explicit 2-limb double-double kernels
-#! adapted from extern/MultiFloats.jl. Broader transformational and
-#! transcendental coverage still routes through REAL(16)/COMPLEX(16) helpers.
+#! The core Float64x2 arithmetic uses explicit 2-limb double-double kernels
+#! (error-free transforms mirroring include/multifloats/float64x2.h).
+#! Transcendentals and complex arithmetic delegate to the C-ABI kernels in
+#! src/multifloats_math.cc. REAL(16)/COMPLEX(16) is used only for
+#! conversions and defined I/O, and only when the compiler provides it.
 #!
 #! The interface for real64x2 mirrors REAL(KIND=16) as closely as possible:
 #! all mixed-type arithmetic, comparisons, and assignments with real(dp),
@@ -20,7 +21,7 @@
 #!
 #!   - gfortran passes/returns derived types via hidden pointers (not in
 #!     FP registers), adding ~3-7× call overhead vs the C ABI.
-#!   - With LTO (OBJECT library + -flto), gfortran inlines the kernels
+#!   - With LTO (static library + -flto), gfortran inlines the kernels
 #!     and eliminates most of this overhead, but its SROA pass does not
 #!     fully promote the hidden result pointer to registers, leaving a
 #!     ~1.5× residual gap vs C++ on the cheapest ops (add, mul).
@@ -33,7 +34,7 @@
 #! (which is already 2-10× faster than libquadmath quad precision).
 #!
 #! To get the fastest possible DD arithmetic from Fortran without LTO,
-#! call the C-ABI wrappers in include/multifloats.h directly via
+#! call the C-ABI wrappers in include/multifloats/float64x2.h directly via
 #! iso_c_binding interfaces (see test/unit/bench_abi.f90 for an example).
 #! =====================================================================
 
@@ -44,7 +45,6 @@
 #:set CTYPES = [('cdd', 'type(cmplx64x2)'), ('cdp', 'complex(dp)'), ('csp', 'complex(sp)')]
 #:set ATYPES = RTYPES + CTYPES
 
-#:set CONV = {'dd': 'to_qp({})', 'cdd': 'to_cqp({})', 'dp': 'real({}, qp)', 'sp': 'real({}, qp)', 'int': 'real({}, qp)', 'cdp': 'cmplx({}, kind=qp)', 'csp': 'cmplx({}, kind=qp)'}
 #:set ISCPLX = {'dd': False, 'cdd': True, 'dp': False, 'sp': False, 'int': False, 'cdp': True, 'csp': True}
 #:set DDCONV = {'dd': '{}', 'dp': 'dd_from_dp({})', 'sp': 'dd_from_sp({})', 'int': 'dd_from_int({})'}
 
@@ -85,23 +85,11 @@
 #:set COLONS = lambda r: ', '.join([':'] * r)
 #:set SIZES = lambda r, v='array': (', &\n' + ' '*12).join(['size(%s,%d)' % (v, i) for i in range(1, r+1)]) if r > 4 else ', '.join(['size(%s,%d)' % (v, i) for i in range(1, r+1)])
 #:set IDXS = lambda r: ', '.join(['i%d' % i for i in range(1, r+1)])
-#:set IVARS = lambda r: ', '.join(['i%d' % i for i in range(1, r+1)])
 #:set OUT_IDXS = lambda r, d: ', '.join(['i%d' % i for i in range(1, r+1) if i != d])
-#:set SURVIVOR_DIMS = lambda r, d: [i for i in range(1, r+1) if i != d]
 #:set DIM_REDUCED_SIZES = lambda r: (', &\n' + ' '*12).join(['merge(size(array,%d),size(array,%d),dim<=%d)' % (j+1,j,j) for j in range(1, r)])
 
-#! Convert a Julia / C99 hex floating-point literal to a Fortran double
-#! literal body via Python's float.fromhex + repr (round-trip exact).
-#:set hex_dp = lambda h: repr(float.fromhex(h))
-#:set hex_array = lambda lst: (', &\n        ').join([hex_dp(h) + '_dp' for h in lst])
-#:set hex_array_padded = lambda lst, n: hex_array(lst + ['0x0p+0'] * (n - len(lst)))
-
-#! Inline function: generate nested conversion loops
-#:set conv_loops = lambda r, src, dst, func: '\n'.join(['        do i%d = 1, size(%s, %d)' % (d, src, d) for d in range(r, 0, -1)] + ['            %s(%s) = %s(%s(%s))' % (dst, IDXS(r), func, src, IDXS(r))] + ['        end do'] * r)
-
 module multifloats
-    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_is_nan, &
-                                              ieee_value, ieee_quiet_nan,  &
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, &
                                               ieee_positive_inf, ieee_negative_inf
     use, intrinsic :: iso_fortran_env, only: int8, int16, int32, int64
     use, intrinsic :: iso_c_binding, only: c_double, c_int, c_int64_t, &
@@ -110,8 +98,8 @@ module multifloats
     private
 
     ! Wrap C's fma() as a pure elemental function. ieee_fma from
-    ! ieee_arithmetic is impure in gfortran <= 12 and absent entirely
-    ! in gfortran <= 12 (added in gfortran-13), so we bypass it.
+    ! ieee_arithmetic is not available on every supported gfortran
+    ! (it is absent in gfortran <= 12), so we bypass it.
     interface
         pure function c_fma(x, y, z) bind(c, name="fma")
             import :: c_double
@@ -690,9 +678,8 @@ module multifloats
 #! Complex DD transcendentals delegated to C c*dd kernels. Function names
 #! are uniform so no map is needed — the Fortran-side name is always
 #! `cdd_<func>`, the C symbol is always `c<func>dd`.
-#:set C_DELEGATE_CX_UNARY_FUNCS = ['sqrt', 'exp', 'expm1', 'log', 'log2',      &
-    'log10', 'log1p', 'sin', 'sinpi', 'cos', 'cospi', 'tan', 'asin', 'acos',  &
-    'atan', 'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh']
+#! Every UNARY_CDD_CDD entry except `conjg` (a pure-Fortran limb negation).
+#:set C_DELEGATE_CX_UNARY_FUNCS = [f for f in UNARY_CDD_CDD if f != 'conjg']
 
 #! Complex DD arithmetic delegated to C. Name mapping same as unary
 #! transcendentals: fypp `add` → C `cadddd`, etc.
@@ -721,7 +708,15 @@ module multifloats
     'bessel_j0': 'j0dd', 'bessel_j1': 'j1dd', &
     'bessel_y0': 'y0dd', 'bessel_y1': 'y1dd' }
 #:set C_UNARY_CSYMS = list(UNARY_DELEGATE.values())
-#:set C_BINARY_CSYMS = [ 'atan2dd', 'atan2pidd', 'hypotdd', 'fmoddd', 'powdd' ]
+#! Real DD binary functions (BINARY_REAL entries) whose dispatcher body is
+#! nothing but a call to a C kernel: Fortran name → C symbol. `powdd` backs
+#! the `**` operator rather than a BINARY_REAL function, and `nearest`
+#! picks its `nextafterdd` target from the sign of its second argument, so
+#! those two are appended to the interface list by hand.
+#:set BINARY_DELEGATE = { &
+    'atan2': 'atan2dd', 'atan2pi': 'atan2pidd', 'hypot': 'hypotdd', &
+    'mod': 'fmoddd', 'modulo': 'modulodd' }
+#:set C_BINARY_CSYMS = list(BINARY_DELEGATE.values()) + ['powdd', 'nextafterdd']
 
     interface
 #:for csym in C_UNARY_CSYMS
@@ -739,7 +734,7 @@ module multifloats
             import :: complex64x2; type(complex64x2), value, intent(in) :: a
         end function
 #:endfor
-#:for func in C_DELEGATE_CX_BINARY_FUNCS
+#:for func in C_DELEGATE_CX_BINARY_FUNCS + ['pow']
         pure type(complex64x2) function c_c${func}$dd(a, b) bind(c, name='c${func}$dd')
             import :: complex64x2; type(complex64x2), value, intent(in) :: a, b
         end function
@@ -1281,7 +1276,7 @@ contains
         !   (2) hi is an exact integer and |lo| > 1/2 (possible once
         !       ulp(hi) >= 1, i.e. |hi| >= 2^53); lo pushes the true
         !       value past the next integer boundary.
-        ! Mirrors the detail::lround_adjust template in multifloats.h.
+        ! Mirrors the detail::lround_adjust template in multifloats/float64x2.h.
         hi = x%limbs(1)
         lo = x%limbs(2)
         res = nint(hi)
@@ -1332,7 +1327,7 @@ contains
     ! ----------------------------------------------------------------
 
     ! ----------------------------------------------------------------
-    ! Error-free transforms, mirrored from include/multifloats.h
+    ! Error-free transforms, mirrored from include/multifloats/float64x2.h
     ! (detail::two_sum / fast_two_sum / two_prod). Inlined in every
     ! arithmetic kernel below, so algorithms stay bit-identical to the
     ! C++ operators in real64x2.
@@ -1472,8 +1467,7 @@ $:CALL_C_UNARY(UNARY_DELEGATE[func])
         res%im%limbs = -x%im%limbs
 #:else
         ! Delegate to C c${func}$dd — algorithm single-sourced in
-        ! src/multifloats_math.cc (same Kahan sqrt, factored (1-z)(1+z)
-        ! branches, overflow-safe log, etc. that used to live here).
+        ! src/multifloats_math.cc.
         block
             type(complex64x2) :: a, r
             a%re = float64x2(x%re%limbs)
@@ -1559,18 +1553,11 @@ $:CALL_C_UNARY(UNARY_DELEGATE[func])
         else
             res%limbs = -x%limbs
         end if
-#:elif func == 'mod'
-$:CALL_C_BINARY('fmoddd')
-#:elif func == 'modulo'
-        ! Floored modulo mirroring multifloats::modulo: fmod for the
-        ! truncated remainder, then add y when signbit(r) != signbit(y).
-        ! dd_signbit is first-nonzero-limb, so non-canonical DDs like
-        ! (0, -eps) get the correct sign adjust — something the prior
-        ! hi-only check missed.
-$:CALL_C_BINARY('fmoddd')
-        if (res%limbs(1) /= 0.0_dp .or. res%limbs(2) /= 0.0_dp) then
-            if (dd_signbit(res) .neqv. dd_signbit(y)) res = res + y
-        end if
+#:elif func in BINARY_DELEGATE
+        ! Delegated to multifloats_math.cc. The binary generator passes
+        ! (a, b) in argument order, so for atan2 / atan2pi a = first
+        ! argument (y in standard atan2 terms) and b = second argument (x).
+$:CALL_C_BINARY(BINARY_DELEGATE[func])
 #:elif func == 'dim'
         ! multifloats::fdim : NaN if either arg is NaN, else (x > y) ? x - y : 0.
         ! (The bare `x > y` is .false. for a NaN operand and would wrongly
@@ -1582,28 +1569,18 @@ $:CALL_C_BINARY('fmoddd')
         else
             res = DD_ZERO
         end if
-#:elif func == 'hypot'
-$:CALL_C_BINARY('hypotdd')
-#:elif func == 'atan2'
-        ! Full-DD atan2 delegated to multifloats_math.cc (atan2dd). The
-        ! binary generator passes (a, b) where a = first argument (y in
-        ! standard atan2 terms) and b = second argument (x).
-$:CALL_C_BINARY('atan2dd')
-#:elif func == 'atan2pi'
-        ! atan2pi(y, x) = atan2(y, x) / π. Same (a, b) convention.
-$:CALL_C_BINARY('atan2pidd')
 #:elif func == 'nearest'
-        ! Approximate one DD ulp toward y on the leading limb only.
+        ! One DD ulp from x, upward when y > 0 and downward otherwise
+        ! (Fortran nearest uses only the sign of its second argument).
+        ! Delegates to multifloats::nextafter with a +/-Inf target.
         block
-            real(dp) :: hi, dir
-            hi = x%limbs(1)
+            type(real64x2) :: toward
             if (y%limbs(1) > 0.0_dp) then
-                dir = huge(0.0_dp)
+                toward%limbs = [ieee_value(0.0_dp, ieee_positive_inf), 0.0_dp]
             else
-                dir = -huge(0.0_dp)
+                toward%limbs = [ieee_value(0.0_dp, ieee_negative_inf), 0.0_dp]
             end if
-            res%limbs(1) = nearest(hi, dir)
-            res%limbs(2) = 0.0_dp
+$:CALL_C_BINARY('nextafterdd', 'x', 'toward')
         end block
 #:endif
     end function
@@ -1788,7 +1765,7 @@ $:dd_minmax_body(func, n)
         logical, intent(in), optional :: mask(${COLONS(rank)}$)
         type(real64x2) :: res
         logical :: have
-        integer :: ${IVARS(rank)}$
+        integer :: ${IDXS(rank)}$
         have = .false.
         ! Provide a deterministic default for empty / fully-masked input.
         res = dd_from_dp(0.0_dp)
@@ -1829,7 +1806,7 @@ $:dd_minmax_body(func, n)
         type(real64x2) :: res(${DIM_REDUCED_SIZES(rank)}$)
         type(real64x2) :: cur
         logical :: have
-        integer :: ${IVARS(rank)}$
+        integer :: ${IDXS(rank)}$
         select case (dim)
 #:for d in range(1, rank+1)
         case (${d}$)
@@ -1865,7 +1842,6 @@ $:dd_minmax_body(func, n)
     ! ----------------------------------------------------------------
 
 #:for func in ARRAY_REDUCE_LOC
-#:set CMP_OP = '>' if func == 'maxloc' else '<'
 #:set CMP_STRICT = '>' if func == 'maxloc' else '<'
 #:for rank in range(1, MAX_RANK+1)
     pure function dd_${func}$_${rank}$d(array, mask, back) result(res)
@@ -1875,7 +1851,7 @@ $:dd_minmax_body(func, n)
         integer :: res(${rank}$)
         type(real64x2) :: best
         logical :: have, scan_back
-        integer :: ${IVARS(rank)}$
+        integer :: ${IDXS(rank)}$
         scan_back = .false.
         if (present(back)) scan_back = back
         have = .false.
@@ -1930,7 +1906,7 @@ $:dd_minmax_body(func, n)
         integer :: res(${DIM_REDUCED_SIZES(rank)}$)
         type(real64x2) :: best
         logical :: have, scan_back
-        integer :: ${IVARS(rank)}$, idx
+        integer :: ${IDXS(rank)}$, idx
         scan_back = .false.
         if (present(back)) scan_back = back
         select case (dim)
@@ -1981,7 +1957,7 @@ $:dd_minmax_body(func, n)
         type(real64x2), intent(in) :: array(${COLONS(rank)}$)
         logical, intent(in), optional :: mask(${COLONS(rank)}$)
         type(real64x2) :: res
-        integer :: ${IVARS(rank)}$
+        integer :: ${IDXS(rank)}$
 #:if func == 'sum'
         real(dp) :: s_hi, s_lo, x_hi, x_lo, t, bp, ap, aerr, berr
         s_hi = 0.0_dp; s_lo = 0.0_dp
@@ -2001,9 +1977,10 @@ $:dd_minmax_body(func, n)
 #:for d in range(rank)
         end do
 #:endfor
-        t = s_hi + s_lo; bp = t - s_hi
+        t = s_hi + s_lo; bp = t - s_hi; ap = t - bp
+        aerr = s_hi - ap; berr = s_lo - bp
         res%limbs(1) = t
-        res%limbs(2) = s_lo - bp
+        res%limbs(2) = aerr + berr
 #:else
         res = dd_from_dp(${INIT_VAL}$)
 #:for d in range(rank, 0, -1)
@@ -2042,7 +2019,7 @@ $:dd_minmax_body(func, n)
 #:else
         type(real64x2) :: cur
 #:endif
-        integer :: ${IVARS(rank)}$
+        integer :: ${IDXS(rank)}$
         select case (dim)
 #:for d in range(1, rank+1)
         case (${d}$)
@@ -2101,7 +2078,7 @@ $:dd_minmax_body(func, n)
 #:else
         type(real64x2) :: zero, one
 #:endif
-        integer :: ${IVARS(rank)}$
+        integer :: ${IDXS(rank)}$
 #:if func == 'sum'
         ! Neumaier-compensated accumulators on both real and imaginary limbs.
         re_hi = 0.0_dp; re_lo = 0.0_dp
@@ -2182,7 +2159,7 @@ $:dd_minmax_body(func, n)
         type(cmplx64x2) :: cur
         type(real64x2) :: zero, one
 #:endif
-        integer :: ${IVARS(rank)}$
+        integer :: ${IDXS(rank)}$
 #:if func == 'product'
         zero = dd_from_dp(0.0_dp)
         one = dd_from_dp(1.0_dp)
@@ -2339,7 +2316,7 @@ $:dd_minmax_body(func, n)
         type(real64x2), intent(in) :: array(${COLONS(rank)}$)
         type(real64x2) :: res
         type(real64x2) :: s
-        integer :: ${IVARS(rank)}$
+        integer :: ${IDXS(rank)}$
         s = dd_from_dp(0.0_dp)
 #:for d in range(rank, 0, -1)
         do i${d}$ = 1, size(array, ${d}$)
@@ -2357,7 +2334,7 @@ $:dd_minmax_body(func, n)
         integer, intent(in) :: dim
         type(real64x2) :: res(${DIM_REDUCED_SIZES(rank)}$)
         type(real64x2) :: cur
-        integer :: ${IVARS(rank)}$
+        integer :: ${IDXS(rank)}$
         select case (dim)
 #:for d in range(1, rank+1)
         case (${d}$)
@@ -2383,15 +2360,16 @@ $:dd_minmax_body(func, n)
     ! ----------------------------------------------------------------
 
 #:for rank in range(1, MAX_RANK+1)
-    ! dd findloc rank ${rank}$
-    pure function dd_findloc_${rank}$d(array, value, mask, back) result(res)
-        type(real64x2), intent(in) :: array(${COLONS(rank)}$)
-        type(real64x2), intent(in) :: value
+#:for tn, tt in [('dd', 'type(real64x2)'), ('cdd', 'type(cmplx64x2)')]
+    ! ${tn}$ findloc rank ${rank}$
+    pure function ${tn}$_findloc_${rank}$d(array, value, mask, back) result(res)
+        ${tt}$, intent(in) :: array(${COLONS(rank)}$)
+        ${tt}$, intent(in) :: value
         logical, intent(in), optional :: mask(${COLONS(rank)}$)
         logical, intent(in), optional :: back
         integer :: res(${rank}$)
         logical :: scan_back, found
-        integer :: ${IVARS(rank)}$
+        integer :: ${IDXS(rank)}$
         scan_back = .false.
         if (present(back)) scan_back = back
         res = 0
@@ -2413,35 +2391,35 @@ $:dd_minmax_body(func, n)
     end function
 
 #:if rank == 1
-    pure function dd_findloc_1d_dim(array, value, dim, mask, back) result(res)
-        type(real64x2), intent(in) :: array(:)
-        type(real64x2), intent(in) :: value
+    pure function ${tn}$_findloc_1d_dim(array, value, dim, mask, back) result(res)
+        ${tt}$, intent(in) :: array(:)
+        ${tt}$, intent(in) :: value
         integer, intent(in) :: dim
         logical, intent(in), optional :: mask(:)
         logical, intent(in), optional :: back
         integer :: res
         integer :: r1(1)
         if (present(mask) .and. present(back)) then
-            r1 = dd_findloc_1d(array, value, mask=mask, back=back)
+            r1 = ${tn}$_findloc_1d(array, value, mask=mask, back=back)
         else if (present(mask)) then
-            r1 = dd_findloc_1d(array, value, mask=mask)
+            r1 = ${tn}$_findloc_1d(array, value, mask=mask)
         else if (present(back)) then
-            r1 = dd_findloc_1d(array, value, back=back)
+            r1 = ${tn}$_findloc_1d(array, value, back=back)
         else
-            r1 = dd_findloc_1d(array, value)
+            r1 = ${tn}$_findloc_1d(array, value)
         end if
         res = r1(1)
     end function
 #:else
-    pure function dd_findloc_${rank}$d_dim(array, value, dim, mask, back) result(res)
-        type(real64x2), intent(in) :: array(${COLONS(rank)}$)
-        type(real64x2), intent(in) :: value
+    pure function ${tn}$_findloc_${rank}$d_dim(array, value, dim, mask, back) result(res)
+        ${tt}$, intent(in) :: array(${COLONS(rank)}$)
+        ${tt}$, intent(in) :: value
         integer, intent(in) :: dim
         logical, intent(in), optional :: mask(${COLONS(rank)}$)
         logical, intent(in), optional :: back
         integer :: res(${DIM_REDUCED_SIZES(rank)}$)
         logical :: scan_back, found
-        integer :: ${IVARS(rank)}$, idx
+        integer :: ${IDXS(rank)}$, idx
         scan_back = .false.
         if (present(back)) scan_back = back
         select case (dim)
@@ -2471,94 +2449,7 @@ $:dd_minmax_body(func, n)
     end function
 #:endif
 
-    ! cdd findloc rank ${rank}$
-    pure function cdd_findloc_${rank}$d(array, value, mask, back) result(res)
-        type(cmplx64x2), intent(in) :: array(${COLONS(rank)}$)
-        type(cmplx64x2), intent(in) :: value
-        logical, intent(in), optional :: mask(${COLONS(rank)}$)
-        logical, intent(in), optional :: back
-        integer :: res(${rank}$)
-        logical :: scan_back, found
-        integer :: ${IVARS(rank)}$
-        scan_back = .false.
-        if (present(back)) scan_back = back
-        res = 0
-        found = .false.
-#:for d in range(rank, 0, -1)
-        do i${d}$ = 1, size(array, ${d}$)
 #:endfor
-            if (present(mask)) then
-                if (.not. mask(${IDXS(rank)}$)) cycle
-            end if
-            if (array(${IDXS(rank)}$) == value) then
-                res = [${IDXS(rank)}$]
-                found = .true.
-                if (.not. scan_back) return
-            end if
-#:for d in range(rank)
-        end do
-#:endfor
-    end function
-
-#:if rank == 1
-    pure function cdd_findloc_1d_dim(array, value, dim, mask, back) result(res)
-        type(cmplx64x2), intent(in) :: array(:)
-        type(cmplx64x2), intent(in) :: value
-        integer, intent(in) :: dim
-        logical, intent(in), optional :: mask(:)
-        logical, intent(in), optional :: back
-        integer :: res
-        integer :: r1(1)
-        if (present(mask) .and. present(back)) then
-            r1 = cdd_findloc_1d(array, value, mask=mask, back=back)
-        else if (present(mask)) then
-            r1 = cdd_findloc_1d(array, value, mask=mask)
-        else if (present(back)) then
-            r1 = cdd_findloc_1d(array, value, back=back)
-        else
-            r1 = cdd_findloc_1d(array, value)
-        end if
-        res = r1(1)
-    end function
-#:else
-    pure function cdd_findloc_${rank}$d_dim(array, value, dim, mask, back) result(res)
-        type(cmplx64x2), intent(in) :: array(${COLONS(rank)}$)
-        type(cmplx64x2), intent(in) :: value
-        integer, intent(in) :: dim
-        logical, intent(in), optional :: mask(${COLONS(rank)}$)
-        logical, intent(in), optional :: back
-        integer :: res(${DIM_REDUCED_SIZES(rank)}$)
-        logical :: scan_back, found
-        integer :: ${IVARS(rank)}$, idx
-        scan_back = .false.
-        if (present(back)) scan_back = back
-        select case (dim)
-#:for d in range(1, rank+1)
-        case (${d}$)
-#:for i in [j for j in range(rank, 0, -1) if j != d]
-            do i${i}$ = 1, size(array, ${i}$)
-#:endfor
-                idx = 0
-                found = .false.
-                do i${d}$ = 1, size(array, ${d}$)
-                    if (present(mask)) then
-                        if (.not. mask(${IDXS(rank)}$)) cycle
-                    end if
-                    if (array(${IDXS(rank)}$) == value) then
-                        idx = i${d}$
-                        found = .true.
-                        if (.not. scan_back) exit
-                    end if
-                end do
-                res(${OUT_IDXS(rank, d)}$) = idx
-#:for i in [j for j in range(rank, 0, -1) if j != d]
-            end do
-#:endfor
-#:endfor
-        end select
-    end function
-#:endif
-
 #:endfor
     ! ----------------------------------------------------------------
     ! matmul (pure) — dd + cdd
@@ -2702,7 +2593,7 @@ $:dd_minmax_body(func, n)
         type(real64x2), intent(out) :: harvest(${COLONS(rank)}$)
         real(dp) :: hi(${SIZES(rank, 'harvest')}$), lo(${SIZES(rank, 'harvest')}$)
         real(dp) :: s, b
-        integer :: ${IVARS(rank)}$
+        integer :: ${IDXS(rank)}$
         call random_number(hi)
         call random_number(lo)
         lo = lo * 2.0_dp**(-53)
@@ -2754,7 +2645,7 @@ $:dd_minmax_body(func, n)
         ${'type(cmplx64x2)' if rc else 'type(real64x2)'}$ :: res
 #:if not rc
         ! Native inline mirroring real64x2::operator ${opsym}$ in
-        ! include/multifloats.h (two_sum / fast_two_sum / two_prod EFTs).
+        ! include/multifloats/float64x2.h (two_sum / fast_two_sum / two_prod EFTs).
         ! Bit-exact with the C++ kernel on finite inputs.
         type(real64x2) :: x, y
         real(dp) :: xh, xl, yh, yl
@@ -2794,7 +2685,7 @@ $:dd_minmax_body(func, n)
             ! two_prod's fma residual goes NaN whenever p00 overflows or
             ! either input is ±Inf/NaN (e.g. inf*2 → e00=fma(inf,2,-inf)
             ! =NaN). Short-circuit so the EFT residual doesn't contaminate
-            ! the lo limb — matches operator* in include/multifloats.h.
+            ! the lo limb — matches operator* in include/multifloats/float64x2.h.
             res%limbs = [p00, 0.0_dp]
         else
             p01 = xh * yl
@@ -2881,24 +2772,19 @@ $:cdd_arith_body(opname)
         end block
 #:endif
 #:elif rc
-        ! General complex power: a^b = exp(b * log(a))
-        block
-            type(cmplx64x2) :: ca, cb
-            ca = a
-            cb = b
-            res = cdd_exp(cb * cdd_log(ca))
-        end block
+        ! General complex power: delegate to the C kernel cpowdd, which
+        ! handles the zero-base and other special cases that a bare
+        ! exp(b * log(a)) gets wrong.
+$:cdd_arith_body('pow')
 #:else
         ! General real power: delegate to multifloats::pow, which
         ! handles IEEE edge cases (pow(1, x)=1, pow(x, 0)=1, signed
         ! zero, ±Inf exponents) that naive exp(y*log(x)) gets wrong.
         block
             type(real64x2) :: x, y
-            type(float64x2) :: r
             x = a
             y = b
-            r = c_powdd(float64x2(x%limbs), float64x2(y%limbs))
-            res%limbs = r%limbs
+$:CALL_C_BINARY('powdd')
         end block
 #:endif
     end function
@@ -3022,9 +2908,7 @@ $:cdd_arith_body(opname)
 #:if HAS_QUAD
         real(qp) :: val_qp
         val_qp = to_qp(dtv)
-        if (iotype == 'LISTDIRECTED') then
-            write(unit, *, iostat=iostat, iomsg=iomsg) val_qp
-        else if (iotype(1:2) == 'DT' .and. len(iotype) > 2) then
+        if (iotype(1:2) == 'DT' .and. len(iotype) > 2) then
             write(unit, fmt='(' // iotype(3:) // ')', iostat=iostat, iomsg=iomsg) val_qp
         else
             write(unit, *, iostat=iostat, iomsg=iomsg) val_qp
@@ -3049,9 +2933,7 @@ $:cdd_arith_body(opname)
 #:if HAS_QUAD
         complex(qp) :: val_cqp
         val_cqp = to_cqp(dtv)
-        if (iotype == 'LISTDIRECTED') then
-            write(unit, *, iostat=iostat, iomsg=iomsg) val_cqp
-        else if (iotype(1:2) == 'DT' .and. len(iotype) > 2) then
+        if (iotype(1:2) == 'DT' .and. len(iotype) > 2) then
             write(unit, fmt='(' // iotype(3:) // ')', iostat=iostat, iomsg=iomsg) val_cqp
         else
             write(unit, *, iostat=iostat, iomsg=iomsg) val_cqp
@@ -3076,16 +2958,13 @@ $:cdd_arith_body(opname)
         character(*), intent(inout) :: iomsg
 #:if HAS_QUAD
         real(qp) :: val_qp
-        if (iotype == 'LISTDIRECTED') then
-            read(unit, *, iostat=iostat, iomsg=iomsg) val_qp
-        else if (iotype(1:2) == 'DT' .and. len(iotype) > 2) then
+        if (iotype(1:2) == 'DT' .and. len(iotype) > 2) then
             read(unit, fmt='(' // iotype(3:) // ')', iostat=iostat, iomsg=iomsg) val_qp
         else
             read(unit, *, iostat=iostat, iomsg=iomsg) val_qp
         end if
         if (iostat == 0) then
-            dtv%limbs(1) = real(val_qp, dp)
-            dtv%limbs(2) = real(val_qp - real(dtv%limbs(1), qp), dp)
+            dtv = from_qp(val_qp)
         end if
 #:else
         ! Without quad, read both limbs as doubles.
@@ -3102,18 +2981,14 @@ $:cdd_arith_body(opname)
         character(*), intent(inout) :: iomsg
 #:if HAS_QUAD
         complex(qp) :: val_cqp
-        if (iotype == 'LISTDIRECTED') then
-            read(unit, *, iostat=iostat, iomsg=iomsg) val_cqp
-        else if (iotype(1:2) == 'DT' .and. len(iotype) > 2) then
+        if (iotype(1:2) == 'DT' .and. len(iotype) > 2) then
             read(unit, fmt='(' // iotype(3:) // ')', iostat=iostat, iomsg=iomsg) val_cqp
         else
             read(unit, *, iostat=iostat, iomsg=iomsg) val_cqp
         end if
         if (iostat == 0) then
-            dtv%re%limbs(1) = real(real(val_cqp, qp), dp)
-            dtv%re%limbs(2) = real(real(val_cqp, qp) - real(dtv%re%limbs(1), qp), dp)
-            dtv%im%limbs(1) = real(aimag(val_cqp), dp)
-            dtv%im%limbs(2) = real(aimag(val_cqp) - real(dtv%im%limbs(1), qp), dp)
+            dtv%re = from_qp(real(val_cqp, qp))
+            dtv%im = from_qp(aimag(val_cqp))
         end if
 #:else
         read(unit, *, iostat=iostat, iomsg=iomsg) &

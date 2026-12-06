@@ -1,7 +1,7 @@
 #!/bin/bash
-# Canonical extern "C" C-ABI symbol scan, shared by the three audit scripts
+# Canonical extern "C" C-ABI symbol scan, shared by the four audit scripts
 # (check_fortran_abi_sync.sh / check_exported_symbols.sh /
-# check_shared_exports.sh). This file is sourced, not executed — source it
+# check_shared_exports.sh / check_f64x2_aliases.sh). This file is sourced, not executed — source it
 # via "$(dirname "$0")/lib/c_abi_symbols.sh" so it resolves regardless of
 # the caller's working directory (ctest and CI invoke the scripts from
 # different CWDs).

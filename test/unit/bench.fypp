@@ -1,4 +1,4 @@
-#! Benchmark every kernel category exercised by test/fuzz.f90, comparing
+#! Benchmark every kernel category exercised by test/unit/fuzz.fypp, comparing
 #! real64x2 / cmplx64x2 against REAL(16) / COMPLEX(16). Each op block
 #! is ~12 lines of identical scaffolding (tick / loop / elapsed × 2 +
 #! report); fypp macros below collapse them to one line per op.
@@ -101,7 +101,7 @@
 #:enddef
 
 program multifloat_bench
-  ! Benchmark every kernel category exercised by test/fuzz.f90, comparing
+  ! Benchmark every kernel category exercised by test/unit/fuzz.fypp, comparing
   ! the multifloats real64x2 / cmplx64x2 implementations against the
   ! REAL(KIND=16) / COMPLEX(KIND=16) reference.
   !

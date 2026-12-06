@@ -7,23 +7,19 @@
 // std:: specialization for it; it is defined here as a `namespace multifloats`
 // overload alongside the other five.
 //
-// Bodies mirror the original extern "C" c*dd implementations in
-// complex64x2/abi.inc; the C shim wrappers over there now
-// call these directly.
+// The extern "C" c*dd shims in complex64x2/abi.inc call these directly.
 
 // log10(z) = log(z) · (1/ln 10). Routes through std::log (the DD complex-
 // log kernel) so the DD precision profile matches the scalar path.
 std::complex<float64x2> log10(std::complex<float64x2> const &z) {
-  static const float64x2 inv_ln10 = float64x2(0x1.bcb7b1526e50ep-2,
-                                              0x1.95355baaafad3p-57);
+  constexpr float64x2 inv_ln10 = float64x2(inv_ln10_hi, inv_ln10_lo);
   std::complex<float64x2> l = std::log(z);
   return {l.real() * inv_ln10, l.imag() * inv_ln10};
 }
 
 // log2(z) = log(z) · (1/ln 2).
 std::complex<float64x2> log2(std::complex<float64x2> const &z) {
-  static const float64x2 inv_ln2 =
-      float64x2(1.4426950408889634, 2.0355273740931033e-17);
+  constexpr float64x2 inv_ln2 = float64x2(log2_e_hi, log2_e_lo);
   std::complex<float64x2> l = std::log(z);
   return {l.real() * inv_ln2, l.imag() * inv_ln2};
 }

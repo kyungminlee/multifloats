@@ -529,8 +529,12 @@ jobs:
           SO=$(ls build/src/libmultifloats.so.*.*.*)
           bash scripts/check_shared_exports.sh "$SO" include/multifloats/float64x2.h
 
+      # Install from the src/ subtree, as build-non-lto-mac does. Installing
+      # the top-level tree would also ship the multifloatsf source package
+      # (no install() rule sets a COMPONENT, so `--component Unspecified`
+      # selects everything).
       - name: Install C++ only
-        run: cmake --install build --component Unspecified
+        run: cmake --install build/src
 
       - name: Package
         run: |

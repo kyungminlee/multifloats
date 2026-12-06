@@ -25,10 +25,7 @@ inline float64x2 _exp_nonfinite(double hi) {
 namespace detail {
 float64x2 exp2_from_reduced(double n_d, double rh, double rl) {
   if (n_d > 1100.0) {
-    float64x2 r;
-    r.limbs[0] = std::numeric_limits<double>::infinity();
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(std::numeric_limits<double>::infinity());
   }
   if (n_d < -1100.0) return float64x2();
 
@@ -59,12 +56,12 @@ float64x2 exp2_from_reduced(double n_d, double rh, double rl) {
   float64x2 mantissa = T * pow2s;
 
   int n = static_cast<int>(n_d);
-  // Single ldexp per limb: the previous half_n split was defensive but
-  // unnecessary. |mantissa.hi| ≤ 2 (table T·pow2s), so ldexp(., n) for
-  // n in the capped range [exp2_min, exp2_max] = [-1056, 1024] cannot
-  // overflow the *intermediate* — only the final result, which is what
-  // we want (inf at n≥1024, 0 at n≤-1056). Splitting at half_n produced
-  // identical results at both rim cases.
+  // Single ldexp per limb, with no half_n split (the TD twin
+  // exp2_td_from_reduced still splits; here it is unnecessary).
+  // |mantissa.hi| ≤ 2 (table T·pow2s), so ldexp(., n) for n in the capped
+  // range [exp2_min, exp2_max] = [-1056, 1024] cannot overflow the
+  // *intermediate* — only the final result, which is what we want (inf at
+  // n≥1024, 0 at n≤-1056).
   float64x2 r;
   r.limbs[0] = std::ldexp(mantissa.limbs[0], n);
   r.limbs[1] = std::ldexp(mantissa.limbs[1], n);
@@ -120,16 +117,13 @@ float64x2 exp2(float64x2 const &x) {
   if (!std::isfinite(x.limbs[0])) return _exp_nonfinite(x.limbs[0]);
   if (x.limbs[0] < exp2_min) return float64x2();
   if (x.limbs[0] > exp2_max) {
-    float64x2 r;
-    r.limbs[0] = std::numeric_limits<double>::infinity();
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(std::numeric_limits<double>::infinity());
   }
   return exp2_kernel(x);
 }
 
 // ---- TD-output exp variants -----------------------------------------------
-// Mirror of `exp2_from_reduced` / `exp_full` that operates on TD (~159 bit)
+// Mirror of `exp2_from_reduced` / `exp` that operates on TD (~159 bit)
 // internals throughout — every constant (log2_e, exp2_coefs, exp2_table,
 // ln2_cw1..cw4) is lifted to TD precision from dd_constants.hh so the
 // output genuinely carries ~158 bits rather than being capped at the
@@ -237,10 +231,7 @@ float64x3 exp_full_td(float64x2 const &x) {
 float64x2 exp(float64x2 const &x) {
   if (!std::isfinite(x.limbs[0])) return _exp_nonfinite(x.limbs[0]);
   if (x.limbs[0] > exp_max) {
-    float64x2 r;
-    r.limbs[0] = std::numeric_limits<double>::infinity();
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(std::numeric_limits<double>::infinity());
   }
   if (x.limbs[0] < exp_min) return float64x2();
 
@@ -309,29 +300,21 @@ float64x2 log2_kernel(float64x2 const &x) {
 } // namespace detail
 
 float64x2 log2(float64x2 const &x) {
-  float64x2 r;
   if (std::isnan(x.limbs[0]) || x.limbs[0] < 0.0) {
     return _nan_dd();
   }
   if (x.limbs[0] == 0.0) {
-    r.limbs[0] = -std::numeric_limits<double>::infinity();
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(-std::numeric_limits<double>::infinity());
   }
   if (!std::isfinite(x.limbs[0])) {
-    r.limbs[0] = std::numeric_limits<double>::infinity();
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(std::numeric_limits<double>::infinity());
   }
   return log2_kernel(x);
 }
 
 float64x2 log(float64x2 const &x) {
   if (!std::isfinite(x.limbs[0])) {
-    float64x2 r;
-    r.limbs[0] = std::log(x.limbs[0]);
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(std::log(x.limbs[0]));
   }
   // log2(0) = -inf. DD multiply (-inf, 0) * (ln_2_hi, ln_2_lo) would refine
   // into (-inf, NaN) because the two_prod FMA hits -inf + inf; short-circuit.
@@ -342,10 +325,7 @@ float64x2 log(float64x2 const &x) {
 
 float64x2 log10(float64x2 const &x) {
   if (!std::isfinite(x.limbs[0])) {
-    float64x2 r;
-    r.limbs[0] = std::log10(x.limbs[0]);
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(std::log10(x.limbs[0]));
   }
   float64x2 l2 = log2(x);
   if (!std::isfinite(l2.limbs[0])) return l2;
@@ -366,10 +346,7 @@ float64x2 exp10(float64x2 const &x) {
   // 10^x ≈ inf  for x >  308.25; 10^x ≈ 0   for x < -323.6.
   // Derive bounds from the exp2 limits (log10(2^max)=exp2_max·log10(2)).
   if (x.limbs[0] > exp2_max * log10_2_hi) {
-    float64x2 r;
-    r.limbs[0] = std::numeric_limits<double>::infinity();
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(std::numeric_limits<double>::infinity());
   }
   if (x.limbs[0] < exp2_min * log10_2_hi) return float64x2();
 
@@ -401,7 +378,7 @@ float64x2 exp10(float64x2 const &x) {
 // Both functions have a narrow cancellation regime near their input zero
 // (exp(x)-1 for small x, log(1+x) for small x). Outside that regime the
 // naive composition is already DD-accurate, so we gate on |x| and fall
-// through to exp_full / log_full there. Inside, a dedicated Taylor /
+// through to exp / log there. Inside, a dedicated Taylor /
 // atanh-narrow polynomial preserves every bit.
 
 float64x2 expm1(float64x2 const &x) {
@@ -431,10 +408,7 @@ float64x2 log1p(float64x2 const &x) {
   // Non-finite: log1p(+inf) = +inf, log1p(NaN) = NaN. log1p(-inf) reaches
   // the domain check below via (1 + -inf = -inf).
   if (!std::isfinite(x.limbs[0])) {
-    float64x2 r;
-    r.limbs[0] = std::log1p(x.limbs[0]);
-    r.limbs[1] = 0.0;
-    return r;
+    return float64x2(std::log1p(x.limbs[0]));
   }
   // Domain: 1 + x >= 0 with equality only for x == -1 (→ -inf).
   float64x2 arg = float64x2(1.0) + x;
@@ -448,14 +422,14 @@ float64x2 log1p(float64x2 const &x) {
       r.limbs[0] = std::numeric_limits<double>::quiet_NaN();
     } else {
       // arg has hi == 0 but lo > 0: the "real" value is the lo limb alone
-      // (a positive subnormal). Passing the pair as-is to log_full would
+      // (a positive subnormal). Passing the pair as-is to log would
       // trip its leading-limb zero check and return −∞. Promote lo to the
-      // leading position so log_full sees a normalized operand.
+      // leading position so log sees a normalized operand.
       return log(float64x2(arg.limbs[1], 0.0));
     }
     return r;
   }
-  // For |x| >= 0.25, log(1+x) is well-conditioned; reuse log_full.
+  // For |x| >= 0.25, log(1+x) is well-conditioned; reuse log.
   if (std::abs(x.limbs[0]) >= 0.25) {
     return log(arg);
   }

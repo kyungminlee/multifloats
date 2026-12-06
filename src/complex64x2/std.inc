@@ -146,7 +146,31 @@ sqrt(complex<multifloats::float64x2> const &z) {
   }
 }
 
-// pow(z, w) = exp(w · log(z)). C99 G.6.4.1; 0^w folds to 0.
+// pow(z, w) = exp(w · log(z)). C99 G.6.4.1. A zero base follows what
+// exp(w · log(0)) gives in glibc cpow, libquadmath cpowq and gfortran's
+// complex `**`: 0 for Re(w) > 0, Inf + NaN·i for Re(w) < 0, NaN otherwise
+// (including 0^0).
+//
+// The match is exact for every w whose components are finite or NaN, and
+// for Re(w) = ±Inf with Im(w) >= 0. It is deliberately not exact when w
+// has an infinite component otherwise: there cpowq's w · log(0) runs into
+// Inf·0 and Inf − Inf, and whether it comes out as NaN or as a signed
+// zero / Inf + NaN·i depends on the signs of the base's two zeros. The
+// rule below ignores those signs and gives one answer per exponent. The
+// cases, measured against libquadmath (the last column is this kernel):
+//
+//   w             z=(+0,+0)  (-0,+0)    (+0,-0)    (-0,-0)    here
+//   (+Inf, -1)    (0,-0)     (0,+0)     (0,-0)     (0,-0)     (0,+0)
+//   (1, +Inf)     NaN        (0,-0)     NaN        NaN        (0,-0)
+//   (1, -Inf)     NaN        NaN        NaN        (0,+0)     (0,+0)
+//   (+Inf, +Inf)  (0,-0)     (0,-0)     (0,-0)     NaN        (0,-0)
+//   (+Inf, -Inf)  (0,+0)     NaN        (0,+0)     (0,-0)     (0,+0)
+//   (-1, +Inf)    NaN        NaN        NaN        (Inf,NaN)  (Inf,NaN)
+//   (-1, -Inf)    NaN        (Inf,NaN)  NaN        NaN        (Inf,NaN)
+//
+// To match these too, delegate the zero-base branch to the double cpow on
+// the leading limbs (the result is only ever 0, Inf or NaN); that would
+// tie the answer to the platform's libm.
 template <>
 complex<multifloats::float64x2>
 pow(complex<multifloats::float64x2> const &z,
@@ -158,7 +182,21 @@ pow(complex<multifloats::float64x2> const &z,
   // as zero and returns 0 instead of exp(w · log(ε)).
   if (a.limbs[0] == 0.0 && a.limbs[1] == 0.0 &&
       b.limbs[0] == 0.0 && b.limbs[1] == 0.0) {
-    return complex<multifloats::float64x2>(float64x2(0.0), float64x2(0.0));
+    double wr = w.real().limbs[0];
+    double nan = std::numeric_limits<double>::quiet_NaN();
+    if (wr > 0.0) {
+      // cpowq's zero carries a signed imaginary part: +0 when Im(w) < 0,
+      // -0 otherwise (whatever the signs of the base's zeros). See the
+      // table above for the infinite-exponent cases where cpowq differs.
+      double wi = w.imag().limbs[0];
+      return complex<multifloats::float64x2>(
+          float64x2(0.0), float64x2(wi < 0.0 ? 0.0 : -0.0));
+    }
+    if (wr < 0.0) {
+      return complex<multifloats::float64x2>(
+          float64x2(std::numeric_limits<double>::infinity()), float64x2(nan));
+    }
+    return complex<multifloats::float64x2>(float64x2(nan), float64x2(nan));
   }
   // Renormalize each component if its hi limb is zero but lo is not —
   // otherwise std::log's log2 short-circuit would see hi == 0 and return
@@ -369,6 +407,7 @@ asinh(complex<multifloats::float64x2> const &z) {
   float64x2 ix = multifloats::abs(b);
   // DD eps = 2⁻¹⁰⁵ ≈ 2.46e-32; constants mirror the __float128 source.
   static constexpr double dd_inv_eps    = 0x1.0p105;
+  static constexpr double dd_eps        = 0x1.0p-105;
   static constexpr double dd_eps_over_8 = 0x1.0p-108;
   static constexpr double dd_eps_sq     = 0x1.0p-210;
   float64x2 one(1.0, 0.0), half(0.5, 0.0), two(2.0, 0.0);
@@ -418,7 +457,7 @@ asinh(complex<multifloats::float64x2> const &z) {
       im = multifloats::atan2(one + s2, rx + s1);
     }
   } else if (ix.limbs[0] < 1.0 && rx.limbs[0] < 0.5) {
-    if (ix.limbs[0] >= 0x1.0p-105) {
+    if (ix.limbs[0] >= dd_eps) {
       if (rx.limbs[0] < dd_eps_sq) {
         float64x2 onemix2 = (one + ix) * (one - ix);
         float64x2 s = multifloats::sqrt(onemix2);
@@ -597,8 +636,7 @@ atanh(complex<multifloats::float64x2> const &z) {
   } else if (big.limbs[0] >= 0.75 || small_.limbs[0] >= 0.5) {
     // Near unit circle: 1 − big² − small² = −dd_x2y2m1(big, small).
     float64x2 t = dd_x2y2m1(big, small_);
-    den_im.limbs[0] = -t.limbs[0];
-    den_im.limbs[1] = -t.limbs[1];
+    den_im = -t;
   } else {
     den_im = (one - big) * (one + big) - small_ * small_;
   }
@@ -653,8 +691,7 @@ acos(complex<multifloats::float64x2> const &z) {
     float64x2 im = use_conj ? wre : -wre;
     return complex<multifloats::float64x2>(re, im);
   }
-  static const float64x2 half_pi = float64x2(0x1.921fb54442d18p+0,
-                                              0x1.1a62633145c07p-54);
+  constexpr float64x2 half_pi = float64x2(pi_half_cw1, pi_half_cw2);
   complex<multifloats::float64x2> s = std::asin(z);
   return complex<multifloats::float64x2>(half_pi - s.real(), -s.imag());
 }

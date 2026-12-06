@@ -25,7 +25,8 @@ four harnesses.
 - **Precision**: each op runs at 1,000,000 iterations against the same
   random input distribution as `test/unit/fuzz.cc` (10% non-finite, 10% close
   pairs, 10% cancellation, 10% near-huge, 10% near-tiny, 50% wide
-  random in 10⁶/10⁻⁶ × random sign). **Both harnesses use seed 42** —
+  random — first operand over 10^[−30, 29], second over 10^[0, 29]; see
+  `Rng::generate_pair` in `test/unit/test_common.hh`). **Both harnesses use seed 42** —
   this is critical and was the source of an earlier misleading result
   (see "Sampling-variance correction" below).
 - **Speed**: `bench` style with N=1024 inputs per rep, 400/40/4 reps for

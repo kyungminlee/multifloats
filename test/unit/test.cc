@@ -285,10 +285,14 @@ static void test_bessel_jn_miller_precision(Stats &stats) {
 // asymptotic involves cos/sin of (x − π/4) that hit zero at the roots,
 // and the J/Y mix relies on those being computed accurately. A relative
 // tolerance is appropriate even where the value is small, because the
-// expected magnitude is what we're measuring against. Tolerance scales
-// the dp_tol by 1e-15 because the asymptotic uses sin/cos at large args.
+// expected magnitude is what we're measuring against.
 static void test_bessel_near_roots(Stats &stats) {
-  struct Case { char const *fn; double x; q_t (*ref)(q_t); };
+  struct Case {
+    char const *fn;
+    double x;
+    q_t (*ref)(q_t);
+    float64x2 (*kernel)(float64x2);
+  };
   // Roots from DLMF 10.21:
   //   j0 zeros: 2.4048255576957727686..., 5.5200781102863106496..., 8.6537279129110122170...
   //   j1 zeros: 3.8317059702075123156..., 7.0155866698156187535..., 10.1734681350627079834...
@@ -303,47 +307,24 @@ static void test_bessel_near_roots(Stats &stats) {
   auto by0 = [](q_t x) { return y0q(x); };
   auto by1 = [](q_t x) { return y1q(x); };
   Case const cases[] = {
-      {"bj0_near_root", 2.4048255576957727686 + dx, bj0},
-      {"bj0_near_root", 2.4048255576957727686 - dx, bj0},
-      {"bj0_near_root", 5.5200781102863106496 + dx, bj0},
-      {"bj1_near_root", 3.8317059702075123156 + dx, bj1},
-      {"bj1_near_root", 7.0155866698156187535 - dx, bj1},
-      {"by0_near_root", 0.8935769662791675215 + dx, by0},
-      {"by0_near_root", 3.9576784193148578684 - dx, by0},
-      {"by1_near_root", 2.1971413260310170351 + dx, by1},
+      {"bj0_near_root", 2.4048255576957727686 + dx, bj0, mf::j0dd},
+      {"bj0_near_root", 2.4048255576957727686 - dx, bj0, mf::j0dd},
+      {"bj0_near_root", 5.5200781102863106496 + dx, bj0, mf::j0dd},
+      {"bj1_near_root", 3.8317059702075123156 + dx, bj1, mf::j1dd},
+      {"bj1_near_root", 7.0155866698156187535 - dx, bj1, mf::j1dd},
+      {"by0_near_root", 0.8935769662791675215 + dx, by0, mf::y0dd},
+      {"by0_near_root", 3.9576784193148578684 - dx, by0, mf::y0dd},
+      {"by1_near_root", 2.1971413260310170351 + dx, by1, mf::y1dd},
   };
   for (Case const &c : cases) {
     mf::float64x2 xdd(c.x);
     q_t expected = c.ref((q_t)c.x);
-    if (std::strcmp(c.fn, "bj0_near_root") == 0) {
-      mf::float64x2 g(j0dd(static_cast<float64x2>(xdd)));
-      // Relative tolerance is loose because the value at root + 1e-6 is
-      // tiny (~5e-7); 1 DD ulp of magnitude 1 reads as ~5e-26 of magnitude
-      // 5e-7. Absolute error stays ~0.1 DD ulp here. Set tol = 1e-25 to
-      // catch a >2× regression while accepting near-root cancellation.
-      check_q(c.fn, g, expected, 1e-25, stats);
-    } else if (std::strcmp(c.fn, "bj1_near_root") == 0) {
-      mf::float64x2 g(j1dd(static_cast<float64x2>(xdd)));
-      // Relative tolerance is loose because the value at root + 1e-6 is
-      // tiny (~5e-7); 1 DD ulp of magnitude 1 reads as ~5e-26 of magnitude
-      // 5e-7. Absolute error stays ~0.1 DD ulp here. Set tol = 1e-25 to
-      // catch a >2× regression while accepting near-root cancellation.
-      check_q(c.fn, g, expected, 1e-25, stats);
-    } else if (std::strcmp(c.fn, "by0_near_root") == 0) {
-      mf::float64x2 g(y0dd(static_cast<float64x2>(xdd)));
-      // Relative tolerance is loose because the value at root + 1e-6 is
-      // tiny (~5e-7); 1 DD ulp of magnitude 1 reads as ~5e-26 of magnitude
-      // 5e-7. Absolute error stays ~0.1 DD ulp here. Set tol = 1e-25 to
-      // catch a >2× regression while accepting near-root cancellation.
-      check_q(c.fn, g, expected, 1e-25, stats);
-    } else {
-      mf::float64x2 g(y1dd(static_cast<float64x2>(xdd)));
-      // Relative tolerance is loose because the value at root + 1e-6 is
-      // tiny (~5e-7); 1 DD ulp of magnitude 1 reads as ~5e-26 of magnitude
-      // 5e-7. Absolute error stays ~0.1 DD ulp here. Set tol = 1e-25 to
-      // catch a >2× regression while accepting near-root cancellation.
-      check_q(c.fn, g, expected, 1e-25, stats);
-    }
+    mf::float64x2 g(c.kernel(static_cast<float64x2>(xdd)));
+    // Relative tolerance is loose because the value at root + 1e-6 is
+    // tiny (~5e-7); 1 DD ulp of magnitude 1 reads as ~5e-26 of magnitude
+    // 5e-7. Absolute error stays ~0.1 DD ulp here. Set tol = 1e-25 to
+    // catch a >2× regression while accepting near-root cancellation.
+    check_q(c.fn, g, expected, 1e-25, stats);
   }
 }
 
@@ -519,10 +500,9 @@ static void test_io_to_string_and_stream() {
   }
 }
 
-// Curated edge-input checks for log2 / log1p / expm1 / cbrt. These
-// kernels were added in the Tier 2 API completion pass and are exercised
-// by the fortran_fuzz loop across random inputs; the tests here lock in
-// specific identities and precision-sensitive corner cases.
+// Curated edge-input checks for log2 / log1p / expm1 / cbrt. The fuzz
+// drivers cover random inputs; the tests here lock in specific identities
+// and precision-sensitive corner cases.
 static void test_log_root_edges(Stats &stats) {
   auto mf_q = [&stats](char const *name, mf::float64x2 got, q_t expect,
                        q_t tol) {
@@ -538,7 +518,6 @@ static void test_log_root_edges(Stats &stats) {
   };
 
   q_t const full_dd_tol = 1e-30q;   // ~1 DD ULP headroom.
-  q_t const dp_tol      = 5e-15q;   // ~1 dp ULP (cbrt is single-Newton).
 
   // log2 identities at exact powers of 2.
   for (int k = -60; k <= 60; k += 5) {
@@ -574,20 +553,19 @@ static void test_log_root_edges(Stats &stats) {
   // exp kernel's precision (~1e-30 worst case, not Taylor-full-DD).
   mf_q("expm1(1)", mf::expm1(mf::float64x2(1.0)), M_Eq - 1, (q_t)1e-29);
 
-  // cbrt: single-Newton result, ~1 dp ULP. Perfect cubes should come out
-  // with relative error well under a dp ULP because the Newton correction
-  // off a bit-exact `std::cbrt` seed is zero.
+  // cbrt: full DD. Perfect cubes and non-cubes alike must agree with the
+  // qp reference to full_dd_tol.
   double cubes[] = { 0.0, 1.0, 8.0, 27.0, 64.0, 125.0, -1.0, -8.0, -125.0 };
   double roots[] = { 0.0, 1.0, 2.0,  3.0,  4.0,   5.0, -1.0, -2.0,  -5.0 };
   for (int i = 0; i < 9; ++i) {
     mf::float64x2 y = mf::cbrt(mf::float64x2(cubes[i]));
-    mf_q("cbrt(cube)", y, (q_t)roots[i], dp_tol);
+    mf_q("cbrt(cube)", y, (q_t)roots[i], full_dd_tol);
   }
   // Non-cube inputs: compare against cbrtq.
   double non_cubes[] = { 2.0, 3.0, 7.0, 100.0, 1e-10, 1e10 };
   for (double v : non_cubes) {
     mf::float64x2 y = mf::cbrt(mf::float64x2(v));
-    mf_q("cbrt", y, cbrtq((q_t)v), dp_tol);
+    mf_q("cbrt", y, cbrtq((q_t)v), full_dd_tol);
   }
   // Sign preservation and signed-zero propagation.
   mf::float64x2 cb_nz = mf::cbrt(mf::float64x2(-0.0));
@@ -605,7 +583,6 @@ static void test_log_root_edges(Stats &stats) {
 // the audit pass: cexp special values per G.6.3.1, and ctanh's overflow
 // guard for |Re(z)| ≳ 710 (matching ctan's existing guard).
 static void test_complex_annex_g_specials() {
-  using cq_t = __complex128;
   using mf::float64x2;
   double dinf = std::numeric_limits<double>::infinity();
   double dnan = std::numeric_limits<double>::quiet_NaN();
@@ -645,6 +622,30 @@ static void test_complex_annex_g_specials() {
   {
     auto r = std::tanh(std::complex<float64x2>(float64x2(-800.0), float64x2(1.0)));
     REQUIRE(r.real().limbs[0] == -1.0);
+  }
+
+  // Zero base in complex pow mirrors cpow / cpowq: 0 for Re(w) > 0,
+  // Inf + NaN·i for Re(w) < 0, NaN otherwise.
+  {
+    using cx = std::complex<mf::float64x2>;
+    cx zero(mf::float64x2(0.0), mf::float64x2(0.0));
+    cx r = std::pow(zero, cx(mf::float64x2(2.0), mf::float64x2(1.0)));
+    REQUIRE(r.real().limbs[0] == 0.0 && r.imag().limbs[0] == 0.0);
+    // The zero's imaginary sign follows cpowq: -0 unless Im(w) < 0.
+    REQUIRE(!std::signbit(r.real().limbs[0]) && std::signbit(r.imag().limbs[0]));
+    r = std::pow(zero, cx(mf::float64x2(1.0), mf::float64x2(0.0)));
+    REQUIRE(r.real().limbs[0] == 0.0 && r.imag().limbs[0] == 0.0);
+    REQUIRE(!std::signbit(r.real().limbs[0]) && std::signbit(r.imag().limbs[0]));
+    r = std::pow(zero, cx(mf::float64x2(2.0), mf::float64x2(-1.0)));
+    REQUIRE(r.real().limbs[0] == 0.0 && r.imag().limbs[0] == 0.0);
+    REQUIRE(!std::signbit(r.real().limbs[0]) && !std::signbit(r.imag().limbs[0]));
+    r = std::pow(zero, cx(mf::float64x2(-2.0), mf::float64x2(1.0)));
+    REQUIRE(std::isinf(r.real().limbs[0]) && r.real().limbs[0] > 0.0);
+    REQUIRE(std::isnan(r.imag().limbs[0]));
+    r = std::pow(zero, cx(mf::float64x2(0.0), mf::float64x2(0.0)));
+    REQUIRE(std::isnan(r.real().limbs[0]) && std::isnan(r.imag().limbs[0]));
+    r = std::pow(zero, cx(mf::float64x2(0.0), mf::float64x2(1.0)));
+    REQUIRE(std::isnan(r.real().limbs[0]) && std::isnan(r.imag().limbs[0]));
   }
 }
 
@@ -981,6 +982,18 @@ static void test_ldexp_scalbn_ilogb(Stats &stats) {
     // Julia/Fortran exponent semantics).
     REQUIRE(mf::ilogb(x) == std::ilogb(x.limbs[0]));
   }
+  // |n| beyond the double exponent range: the scale factor 2^n is not
+  // itself representable, but the result is. Must not go through inf / 0.
+  {
+    mf::float64x2 tiny(std::ldexp(1.0, -1000), std::ldexp(1.0, -1060));
+    mf::float64x2 huge(std::ldexp(1.0, 600), std::ldexp(1.0, 540));
+    q_t up = to_q(tiny) * scalbnq((q_t)1, 1500);
+    q_t down = to_q(huge) * scalbnq((q_t)1, -1100);
+    check_q("ldexp", mf::ldexp(tiny, 1500), up, 0.0, stats);
+    check_q("scalbn", mf::scalbn(tiny, 1500), up, 0.0, stats);
+    check_q("ldexp", mf::ldexp(huge, -1100), down, 0.0, stats);
+    check_q("scalbn", mf::scalbn(huge, -1100), down, 0.0, stats);
+  }
 }
 
 // =============================================================================
@@ -1110,6 +1123,24 @@ static void test_nextafter_symmetry() {
       q_t up_step = to_q(up) - to_q(x);
       q_t dn_step = to_q(x) - to_q(dn);
       REQUIRE(up_step == dn_step);
+    }
+  }
+
+  // Range ends mirror std::nextafter on double, with (DBL_MAX, 0) as the
+  // largest finite value.
+  {
+    double dmax = std::numeric_limits<double>::max();
+    double dinf = std::numeric_limits<double>::infinity();
+    for (double s : {1.0, -1.0}) {
+      mf::float64x2 huge(s * dmax), out(s * dinf), in(-s * dinf);
+      mf::float64x2 dn = mf::nextafter(huge, in);
+      REQUIRE(dn.limbs[0] == s * dmax);
+      REQUIRE(dn.limbs[1] == -s * std::ldexp(1.0, 971 - 53));
+      REQUIRE(mf::nextafter(dn, out) == huge);
+      REQUIRE(mf::nextafter(huge, out).limbs[0] == s * dinf);
+      mf::float64x2 from_inf = mf::nextafter(out, in);
+      REQUIRE(from_inf.limbs[0] == s * dmax && from_inf.limbs[1] == 0.0);
+      REQUIRE(mf::nextafter(out, out).limbs[0] == s * dinf);
     }
   }
 
