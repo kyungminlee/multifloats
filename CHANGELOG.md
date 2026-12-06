@@ -14,7 +14,11 @@ Dates are ISO-8601 UTC.
   every exponent, including `0^0` and `0^(-1)`. It now matches glibc `cpow`,
   libquadmath `cpowq` and native Fortran complex `**`: zero for `Re(w) > 0`
   (with their signed imaginary zero: `+0` when `Im(w) < 0`, `-0` otherwise),
-  `Inf + NaN i` for `Re(w) < 0`, NaN otherwise.
+  `Inf + NaN i` for `Re(w) < 0`, NaN otherwise. The match is exact for
+  exponents with finite or NaN components; for an exponent with an infinite
+  component `cpowq`'s result depends on the signs of the base's zeros, which
+  the kernel ignores (see the comment above `pow` in
+  `src/complex64x2/std.inc`).
 
 - **`nextafter` at the range ends.** `nextafter(DBL_MAX, -inf)` returned
   `-Inf` and `nextafter(±inf, ∓inf)` returned NaN. As with `double`, an

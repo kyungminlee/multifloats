@@ -220,6 +220,15 @@ you hit exactly the right input.
 - **`cpow(0, w)` zero check must inspect both limbs.** `hi == 0`
   alone misclassifies `(hi=0, lo=ε)` as a true zero. See `cpowdd` —
   same pattern.
+- **`cpow(0, w)` matches libquadmath except for infinite `w`.** The
+  zero-base branch returns 0 (`Re(w) > 0`, imaginary part `+0` when
+  `Im(w) < 0`, else `-0`), `Inf + NaN·i` (`Re(w) < 0`) or NaN, and
+  ignores the signs of the base's zeros. That agrees with `cpowq` for
+  every `w` with finite or NaN components. With an infinite component,
+  `cpowq`'s `w · log(0)` hits `Inf·0` / `Inf − Inf` and returns NaN or a
+  value depending on those zero signs; the kernel does not reproduce
+  that. The comment above `pow` in `src/complex64x2/std.inc` tabulates
+  the seven measured cases and the way to match them if ever wanted.
 - **Large-argument trig UB.** `nearbyint(2.0·ax.hi)` overflows to `∞`
   for `|x| ≳ 1e308`; the subsequent `(long long)` cast is UB. Use
   `pi_trig_arg_too_large(ax)` / `trig_arg_too_large(ax)` — these

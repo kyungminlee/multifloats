@@ -150,6 +150,27 @@ sqrt(complex<multifloats::float64x2> const &z) {
 // exp(w · log(0)) gives in glibc cpow, libquadmath cpowq and gfortran's
 // complex `**`: 0 for Re(w) > 0, Inf + NaN·i for Re(w) < 0, NaN otherwise
 // (including 0^0).
+//
+// The match is exact for every w whose components are finite or NaN, and
+// for Re(w) = ±Inf with Im(w) >= 0. It is deliberately not exact when w
+// has an infinite component otherwise: there cpowq's w · log(0) runs into
+// Inf·0 and Inf − Inf, and whether it comes out as NaN or as a signed
+// zero / Inf + NaN·i depends on the signs of the base's two zeros. The
+// rule below ignores those signs and gives one answer per exponent. The
+// cases, measured against libquadmath (the last column is this kernel):
+//
+//   w             z=(+0,+0)  (-0,+0)    (+0,-0)    (-0,-0)    here
+//   (+Inf, -1)    (0,-0)     (0,+0)     (0,-0)     (0,-0)     (0,+0)
+//   (1, +Inf)     NaN        (0,-0)     NaN        NaN        (0,-0)
+//   (1, -Inf)     NaN        NaN        NaN        (0,+0)     (0,+0)
+//   (+Inf, +Inf)  (0,-0)     (0,-0)     (0,-0)     NaN        (0,-0)
+//   (+Inf, -Inf)  (0,+0)     NaN        (0,+0)     (0,-0)     (0,+0)
+//   (-1, +Inf)    NaN        NaN        NaN        (Inf,NaN)  (Inf,NaN)
+//   (-1, -Inf)    NaN        (Inf,NaN)  NaN        NaN        (Inf,NaN)
+//
+// To match these too, delegate the zero-base branch to the double cpow on
+// the leading limbs (the result is only ever 0, Inf or NaN); that would
+// tie the answer to the platform's libm.
 template <>
 complex<multifloats::float64x2>
 pow(complex<multifloats::float64x2> const &z,
@@ -165,9 +186,8 @@ pow(complex<multifloats::float64x2> const &z,
     double nan = std::numeric_limits<double>::quiet_NaN();
     if (wr > 0.0) {
       // cpowq's zero carries a signed imaginary part: +0 when Im(w) < 0,
-      // -0 otherwise (whatever the signs of the base's zeros). Mirrored
-      // for finite Im(w); for Im(w) = ±Inf cpowq gives NaN or -0 depending
-      // on the base's zero signs, which is not reproduced here.
+      // -0 otherwise (whatever the signs of the base's zeros). See the
+      // table above for the infinite-exponent cases where cpowq differs.
       double wi = w.imag().limbs[0];
       return complex<multifloats::float64x2>(
           float64x2(0.0), float64x2(wi < 0.0 ? 0.0 : -0.0));

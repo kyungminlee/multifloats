@@ -605,6 +605,13 @@ MULTIFLOATS_API complex64x2 clog10dd(complex64x2 z);
 /// @brief Complex `log(1 + z)`, accurate for small `z`.
 MULTIFLOATS_API complex64x2 clog1pdd(complex64x2 z);
 /// @brief Complex power, `z**w`.
+///
+/// A zero base gives 0 for `Re(w) > 0` (imaginary part `+0` when
+/// `Im(w) < 0`, `-0` otherwise), `Inf + NaN i` for `Re(w) < 0`, and NaN
+/// otherwise, as glibc `cpow` and libquadmath `cpowq` do. The signs of the
+/// base's zeros are ignored, so for an exponent with an infinite component
+/// the result can differ from `cpowq`, which returns NaN for some
+/// sign combinations there.
 MULTIFLOATS_API complex64x2 cpowdd(complex64x2 z, complex64x2 w);
 /// @brief Complex square root (principal branch).
 MULTIFLOATS_API complex64x2 csqrtdd(complex64x2 z);
