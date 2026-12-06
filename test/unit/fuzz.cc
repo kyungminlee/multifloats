@@ -1,21 +1,25 @@
 // Property-based fuzz tests for multifloats.h.
 //
-// This is the C++ analogue of test/fuzz.f90: for each iteration a random
+// This is the C++ analogue of test/unit/fuzz.fypp: for each iteration a random
 // __float128 pair (q1, q2) is generated, projected to float64x2 inputs
 // (f1, f2), and every operation that multifloats.h exposes is run on
 // both legs. The DD result is compared against the __float128 reference and
 // per-op relative-error statistics are printed at the end.
 //
 // Input generation uses the shared multifloats_test::Rng (test_common.hh),
-// which mirrors fuzz.f90's `generate_pair`: 10% non-finite, 10% close
-// numbers, 10% sum-near-zero cancellation, 10% near-huge, 10% near-tiny,
-// 50% wide random 10^[-30,30]. This exposes cancellation, overflow, and
-// subnormal regimes that uniform-magnitude inputs miss.
+// which uses the same mix as fuzz.fypp's `generate_pair`: 10% non-finite,
+// 10% close numbers, 10% sum-near-zero cancellation, 10% near-huge
+// (10^[20,29]), 10% near-tiny (10^[-29,-20]), 50% wide random (q1 over
+// 10^[-30,29], q2 over 10^[0,29] — see Rng::generate_pair). This exposes
+// cancellation and large/small-magnitude regimes that uniform-magnitude
+// inputs miss.
 //
-// Tolerances mirror fuzz.f90's is_full_dd / is_compound classification:
-//   1e-26   full DD (~106-bit) operations
-//   1e-10   compound transcendentals (gamma, lgamma)
-//   1e-15   single-double ops and libm-quality transcendentals (~5 ulp of dp)
+// Tolerances follow a name-based classification (see check() below):
+//   1e-26   is_full_dd: full DD (~106-bit) operations
+//   1e-22   is_reduced_dd: ops whose qp oracle or reduction limits agreement
+//   1e-21   is_semi_dd: fmod / modulo / remainder / remquo
+//   1e-10   is_compound: placeholder, currently matches nothing
+//   1e-15   default: single-double ops and libm-quality transcendentals
 // Built with g++ + libquadmath.
 //
 // ## USE_MPFR mode
@@ -193,8 +197,8 @@ inline mp_t modulo(mp_t const &a, mp_t const &b) {
 struct CMp { mp_t re, im; };
 
 // Naming convention for the mp oracle: cNAMEmp(z), to mirror the DD
-// kernel's cNAMEdd(z) and libquadmath's cNAMEq(z). This keeps CHK_C1 /
-// CHK_COP below able to derive all three function names from a single
+// kernel's cNAMEdd(z) and libquadmath's cNAMEq(z). This keeps CHK_C1
+// below able to derive all three function names from a single
 // STEM token via `## dd`, `## q`, `## mp`.
 static inline CMp caddmp (CMp const &a, CMp const &b) { return {a.re + b.re, a.im + b.im}; }
 static inline CMp csubmp (CMp const &a, CMp const &b) { return {a.re - b.re, a.im - b.im}; }
@@ -385,7 +389,7 @@ static void update_stat(char const *op, double rel,
 // (agree to ~1e-31), no amplification. Full-DD tolerance is fine.
 // {sin,cos,tan}pi instead *multiply* by π inside the argument, so the DD
 // vs qp π-representation mismatch gets amplified near zeros of the
-// function — handled by is_pi_trig below.
+// function — handled by is_reduced_dd below.
 static bool is_full_dd(char const *op) {
   static char const *kList[] = {
       "add", "sub", "mul", "div", "sqrt", "cbrt", "abs", "neg",
@@ -664,7 +668,7 @@ static void check(char const *op, mf::float64x2 const &got, q_t expected,
   // Skip the subnormal range entirely — both stats and pass/fail. The DD
   // lo limb can't hold a full 53-bit error term below ~2^-969, so any
   // "error" reported there is measuring the format's cliff, not the
-  // kernel. Matches the pre-merge fuzz.cc behavior; without this guard
+  // kernel. Without this guard
   // every tiny-input division becomes a spurious pass/fail failure.
   if (subnormal_range(i1) || subnormal_range(i2) || subnormal_range(expected)) {
     return;
@@ -1341,7 +1345,7 @@ static void fuzz_atan2(mf::float64x2 const &f1, mf::float64x2 const &f2,
 
   // atan2pi(y, x) = atan2(y, x) / π. Division by π has low
   // amplification, so full-DD tolerance holds here (unlike forward
-  // sin/cos/tanpi — see is_pi_trig).
+  // sin/cos/tanpi — see is_reduced_dd).
   CHK("atan2pi",
       mf::float64x2(atan2pidd(
           static_cast<float64x2>(f1), static_cast<float64x2>(f2))),
@@ -1583,7 +1587,7 @@ static void fuzz_pi_trig(mf::float64x2 const &f1, q_t q1
 
   // π-scaled trig. The qp oracle composes {sin,cos,tan}q(M_PIq·x) and
   // {asin,acos,atan}q(x)/M_PIq. The forward variants amplify the
-  // DD-vs-qp π mismatch near zeros of the function — see is_pi_trig
+  // DD-vs-qp π mismatch near zeros of the function — see is_reduced_dd
   // commentary above — so we relax tolerance for those and still gate
   // aggressively on near-zero arguments.
   if (q_isfinite(q1) && aq1 < (q_t)1e6q) {

@@ -119,7 +119,7 @@ endif()
 # Test executables and ctest registrations — gated on BUILD_TESTING.
 # ----------------------------------------------------------------------
 # C++ tests — use __float128 / libquadmath as reference (GCC only).
-# Test names are prefixed precision_* / fuzz_* / perf_* so that
+# Test names are prefixed precision_* / fuzz_* so that
 # `ctest -R precision_` or `ctest -R fuzz_` picks one category at a
 # time. Executable target names are unchanged (no rename cost for
 # downstream tooling / CI configs).
@@ -319,7 +319,7 @@ if(BUILD_TESTING)
 endif()
 
 # =============================================================================
-# Optional MPFR-based precision tests
+# Optional Boost.Multiprecision cpp_double_double comparison
 # =============================================================================
 if(MULTIFLOATS_BUILD_BOOST_COMPARE)
     include(FetchContent)

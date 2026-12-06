@@ -16,7 +16,9 @@ Sources are grouped by scope:
   own kernels in isolation), plus the shared C++ test helpers.
 - `integration/` — cross-language / cross-component checks: the Fortran ↔
   C-ABI equivalence and differential crosscheck, and the installed-package
-  `consumer-fortran/` smoke build.
+  `consumer-fortran/` and `consumer-c/` smoke builds.
+- `support/` — build-time helpers (shared C-ABI Fortran bindings, the
+  fp-contract probe).
 - `data/` — fixtures (currently empty).
 
 ### Curated unit tests (`unit/`)
@@ -32,7 +34,7 @@ Sources are grouped by scope:
 | File | Target | ctest name | Purpose |
 |---|---|---|---|
 | `fuzz.cc` | `cpp_fuzz` | `fuzz_cpp` | 1 M-iteration C++ property fuzz over scalar, complex, Bessel, and π-scaled trig kernels; reports max / mean rel-err per op. |
-| `fuzz.f90` | `fortran_fuzz` | `fuzz_fortran` | Fortran counterpart; seed hard-wired to 42 for determinism. |
+| `fuzz.fypp` | `fortran_fuzz` | `fuzz_fortran` | Fortran counterpart; seed hard-wired to 42 for determinism. |
 | `fuzz.cc` + `-DUSE_MPFR` | `cpp_fuzz_mpfr` | `precision_mpfr_cpp` | Same source as `cpp_fuzz`, recompiled with `USE_MPFR` to pull in an MPFR 200-bit reference — separates DD kernel error from the `__float128` reference floor. Built only with `-DBUILD_MPFR_TESTS=ON`. |
 
 Determinism is enforced by two extra ctest entries (`fuzz_cpp_determinism`,
@@ -51,7 +53,7 @@ Determinism is enforced by two extra ctest entries (`fuzz_cpp_determinism`,
 | File | Target | Purpose |
 |---|---|---|
 | `bench.cc` | `cpp_bench` | Times every C-ABI kernel (`sindd`, `cdd_muldd`, `j0dd`, ...); qp vs DD speedup. |
-| `bench.f90` | `fortran_bench` | Fortran elemental counterpart — same kernels, Fortran hidden-pointer ABI. |
+| `bench.fypp` | `fortran_bench` | Fortran elemental counterpart — same kernels, Fortran hidden-pointer ABI. |
 | `bench_abi.f90` | `fortran_bench_abi` | Compares Fortran-native operator path to C-ABI wrapper on the 5 core ops. |
 
 All benchmarks use a cross-rep feedback drain inside the timed region so
@@ -85,19 +87,27 @@ through `benchmark/run_benchmarks.py` — see `benchmark/README.md`).
 
 ## Fuzz input strategy
 
-Both `fuzz.cc` and `fuzz.f90` share the same input recipe so results can
-be compared across languages:
+Both `fuzz.cc` and `fuzz.fypp` use the same input mix (from different
+random streams) so results can be compared across languages:
 
 - 10% non-finite (inf, NaN, signed zero)
 - 10% close numbers (probe cancellation)
 - 10% sum-near-zero (a + ~−a)
-- 10% near-huge, 10% near-tiny
-- 50% uniform random magnitude in 10^[−30, 30]
+- 10% near-huge (10^[20, 29]), 10% near-tiny (10^[−29, −20])
+- 50% wide random: the first operand's magnitude is spread over about
+  10^[−30, 29], the second's only over 10^[0, 29]
 
-Per-op tolerances come from a small `is_full_dd` / `is_compound` /
-default classifier: full-DD ops must stay at ~1 ulp of the ~106-bit DD
-format, compound transcendentals (gamma, lgamma) loosen to ~1 ulp of
-`double`, and libm-quality scalars fall somewhere in between.
+In the last three arms the second operand's exponent is not an independent
+draw in every case: both generators reuse the mode-selecting variate for
+it in the wide arm, and `fuzz.fypp` also does so in the near-huge and
+near-tiny arms, which pins its second operand to 10^23 and 10^−24
+respectively. This is left alone so that seeded runs stay reproducible.
+
+Per-op tolerances come from a small name-based classifier in each driver.
+`fuzz.cc`: `is_full_dd` 1e-26, `is_reduced_dd` 1e-22, `is_semi_dd` 1e-21,
+default 1e-15 (`is_compound`, 1e-10, currently matches nothing).
+`fuzz.fypp`: `is_full_dd` 1e-26, `is_compound` 1e-10 (complex
+transcendentals and `arr_prod`), default 1e-15.
 
 See `doc/dev/architecture.md` for the per-op precision envelope
 the tolerance thresholds pin against, and for the deferred items that

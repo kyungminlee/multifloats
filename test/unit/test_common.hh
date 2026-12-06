@@ -67,7 +67,8 @@ inline char const *qstr(q_t v) {
   return buf;
 }
 
-// Shared fuzz input generator — mirrors fuzz.f90's generate_pair.
+// Shared fuzz input generator — same six-way mix as fuzz.fypp's
+// generate_pair (which draws from gfortran's RNG, so the streams differ).
 //
 // Single source of truth for the C++ fuzz distribution: fuzz.cc,
 // test_boost_dd.cc, and ../integration/crosscheck.cc all draw from this
@@ -76,9 +77,11 @@ inline char const *qstr(q_t v) {
 // others' oracles. (fsrc's fuzz.fypp carries the Fortran translation.)
 //
 // Mix: 10% non-finite, 10% close numbers, 10% sum-near-zero cancellation,
-// 10% near-huge, 10% near-tiny, 50% wide random 10^[-30,30]. This exposes
-// cancellation, overflow, and subnormal regimes that uniform-magnitude
-// inputs miss.
+// 10% near-huge, 10% near-tiny, 50% wide random. In the wide arm q1 has a
+// decade exponent in [-30, 29] but q2 only in [0, 29] (see the default arm
+// of generate_pair), so |q2| < 1 is drawn only by the other arms. This
+// exposes cancellation and large/small-magnitude regimes that
+// uniform-magnitude inputs miss.
 struct Rng {
   std::mt19937_64 engine;
   std::uniform_real_distribution<double> u01{0.0, 1.0};
@@ -94,7 +97,8 @@ struct Rng {
     return (q_t) (-0.0);
   }
 
-  // Wide random: sign * uniform(0.5) * 10^k  with k ∈ [-30, 30].
+  // Wide random: (r - 0.5) * 10^k with k = floor(60 rexp) - 30, i.e.
+  // k ∈ [-30, 29] for rexp uniform on [0, 1).
   q_t wide(double r, double rexp) {
     int k = (int)(rexp * 60.0) - 30;
     q_t mag = powq((q_t)10.0q, (q_t)k);
@@ -133,7 +137,7 @@ struct Rng {
       break;
     }
     case 3: {
-      // Near-huge: magnitudes in 10^[20, 30]; stays clear of DBL_MAX so
+      // Near-huge: shared exponent k ∈ [20, 29]; stays clear of DBL_MAX so
       // binary ops don't all overflow, while still exercising the
       // large-exponent regime.
       int k = (int)(r3 * 10.0) + 20;
@@ -142,7 +146,7 @@ struct Rng {
       break;
     }
     case 4: {
-      // Near-tiny: magnitudes in 10^[-30, -20]; kept above the
+      // Near-tiny: shared exponent k ∈ [-29, -20]; kept above the
       // kSubnormalFloor=1e-290 gate so the stat recorder doesn't
       // silently discard every draw.
       int k = -((int)(r3 * 10.0) + 20);
@@ -151,6 +155,11 @@ struct Rng {
       break;
     }
     default: {
+      // q2's exponent draw is r1, which also selected this arm and is
+      // therefore in [0.5, 1): q2's decade exponent is confined to
+      // [0, 29] and is tied to the mode digit. Kept as is — changing it
+      // would shift every seeded stream that fuzz.cc, test_boost_dd.cc
+      // and crosscheck.cc replay.
       q1 = wide(r2, r3);
       q2 = wide(r4, r1);
       break;

@@ -65,7 +65,6 @@ program multifloat_fuzz
   double precision :: d1, d2
 
   real(qp) :: inf_q, nan_q
-  double precision :: inf_d, nan_d
 
   ! Per-op precision statistics (tracked across all check() calls).
   integer, parameter :: max_stats = 256
@@ -81,8 +80,6 @@ program multifloat_fuzz
 
   inf_q = ieee_value(inf_q, ieee_positive_inf)
   nan_q = ieee_value(nan_q, ieee_quiet_nan)
-  inf_d = ieee_value(inf_d, ieee_positive_inf)
-  nan_d = ieee_value(nan_d, ieee_quiet_nan)
 
   ! Fixed seed for reproducible results across machines.
   block
@@ -129,8 +126,8 @@ program multifloat_fuzz
     ! dd_exponent). Distinct from aint/anint/fraction which return DD.
     ! Gate |q1| < 2e9 so the default-integer return kind (int32 on mainstream
     ! toolchains) doesn't overflow. Parallel to the C++ lround/llround/ilogb
-    ! coverage added in PR-2: an independent qp-oracle sanity check on the
-    ! dd_nint half-integer correction that PR-3 fixed.
+    ! coverage: an independent qp-oracle sanity check on the dd_nint
+    ! half-integer correction.
     if (ieee_is_finite(real(q1, 8)) .and. abs(q1) < 2.0e9_qp) then
       call check(real64x2(real(floor(f1),   dp)), real(floor(q1),   qp), &
           "floor",   q1, 0.0_qp, num_errors)
@@ -393,6 +390,12 @@ contains
     real(8) :: r(4)
     call random_number(r)
 
+    ! r(1) selects the arm. Arms 3, 4 and the default also reuse it as
+    ! q2's exponent draw, so q2's exponent is not independent of the arm:
+    ! it is fixed in arms 3 and 4 and confined to [0, 29] in the default
+    ! arm (the C++ Rng in test_common.hh shares the default-arm reuse but
+    ! gives q1 and q2 a common exponent in arms 3 and 4). Kept as is so
+    ! seeded runs stay reproducible.
     select case (int(r(1) * 10))
     case (0) ! Non-finite (incl. signed zero)
       q1 = pick_nonfinite(r(2))
@@ -403,13 +406,16 @@ contains
     case (2) ! Sum near zero (signed perturbation)
       q1 = (r(2) - 0.5d0) * 10.0d0**int(r(3)*20 - 10)
       q2 = -q1 * (1.0_qp + real((r(4) - 0.5d0) * 2d-15, qp))
-    case (3) ! Near-huge: magnitudes in 10^[20,30]; stays clear of DBL_MAX.
+    case (3) ! Near-huge, clear of DBL_MAX: q1 in 10^[20,29]; q2 always
+             ! 10^23, since r(1) is in [0.3,0.4) here.
       q1 = (r(2) - 0.5d0) * 2.0d0 * 10.0d0**(int(r(3)*10) + 20)
       q2 = (r(4) - 0.5d0) * 2.0d0 * 10.0d0**(int(r(1)*10) + 20)
-    case (4) ! Near-tiny: magnitudes in 10^[-30,-20]; above subnormal skip.
+    case (4) ! Near-tiny, above the subnormal skip: q1 in 10^[-29,-20];
+             ! q2 always 10^-24, since r(1) is in [0.4,0.5) here.
       q1 = (r(2) - 0.5d0) * 2.0d0 * 10.0d0**(-(int(r(3)*10) + 20))
       q2 = (r(4) - 0.5d0) * 2.0d0 * 10.0d0**(-(int(r(1)*10) + 20))
-    case default ! Random
+    case default ! Wide random: q1 in 10^[-29,29]; q2 in 10^[0,29],
+                 ! since r(1) is in [0.5,1) here.
       q1 = (r(2) - 0.5d0) * 10.0d0**int(r(3)*60 - 30)
       q2 = (r(4) - 0.5d0) * 10.0d0**int(r(1)*60 - 30)
     end select
