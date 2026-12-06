@@ -6,6 +6,15 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Dates are ISO-8601 UTC.
 
+## [Unreleased]
+
+### Fixed
+
+- Build: a parallel Makefile build could leave `generated/multifloats.f90`
+  empty, failing the `fortran_abi_sync` test intermittently.
+- Release workflow: the Linux build jobs are pinned to Ubuntu 24.04, so the
+  LLVM 19 and 20 entries keep working after `ubuntu-latest` moved to 26.04.
+
 ## [0.13.0] — 2026-12-06
 
 Numeric behavior changes at edge cases only: complex `pow` of a zero base,
