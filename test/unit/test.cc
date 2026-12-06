@@ -981,6 +981,18 @@ static void test_ldexp_scalbn_ilogb(Stats &stats) {
     // Julia/Fortran exponent semantics).
     REQUIRE(mf::ilogb(x) == std::ilogb(x.limbs[0]));
   }
+  // |n| beyond the double exponent range: the scale factor 2^n is not
+  // itself representable, but the result is. Must not go through inf / 0.
+  {
+    mf::float64x2 tiny(std::ldexp(1.0, -1000), std::ldexp(1.0, -1060));
+    mf::float64x2 huge(std::ldexp(1.0, 600), std::ldexp(1.0, 540));
+    q_t up = to_q(tiny) * scalbnq((q_t)1, 1500);
+    q_t down = to_q(huge) * scalbnq((q_t)1, -1100);
+    check_q("ldexp", mf::ldexp(tiny, 1500), up, 0.0, stats);
+    check_q("scalbn", mf::scalbn(tiny, 1500), up, 0.0, stats);
+    check_q("ldexp", mf::ldexp(huge, -1100), down, 0.0, stats);
+    check_q("scalbn", mf::scalbn(huge, -1100), down, 0.0, stats);
+  }
 }
 
 // =============================================================================

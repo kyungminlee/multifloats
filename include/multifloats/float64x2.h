@@ -1511,9 +1511,15 @@ inline constexpr int fpclassify(float64x2 const &x) {
 inline constexpr float64x2 ldexp(float64x2 const &x, int n) {
   // Build the power-of-two scale once; multiplication by an exact power of
   // two is exact for every limb (no rounding, no renorm), avoiding the
-  // two library calls of std::ldexp.
-  double scale = std::ldexp(1.0, n);
-  return {x.limbs[0] * scale, x.limbs[1] * scale};
+  // two library calls of std::ldexp. That only works while 2**n is itself a
+  // normal double: outside [-1022, 1023] the scale over/underflows even when
+  // x * 2**n is representable (e.g. ldexp(2**-1000, 1500)), so scale each
+  // limb with std::ldexp there.
+  if (n >= -1022 && n <= 1023) {
+    double scale = std::ldexp(1.0, n);
+    return {x.limbs[0] * scale, x.limbs[1] * scale};
+  }
+  return {std::ldexp(x.limbs[0], n), std::ldexp(x.limbs[1], n)};
 }
 
 /// @brief Scale by a power of two, `x * 2**n`.
