@@ -6,6 +6,48 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Dates are ISO-8601 UTC.
 
+## [Unreleased]
+
+### Fixed
+
+- **Complex `pow` of a zero base** (`cpowdd`, `std::pow`) returned zero for
+  every exponent, including `0^0` and `0^(-1)`. It now matches glibc `cpow`,
+  libquadmath `cpowq` and native Fortran complex `**`: zero for `Re(w) > 0`
+  (with their signed imaginary zero: `+0` when `Im(w) < 0`, `-0` otherwise),
+  `Inf + NaN i` for `Re(w) < 0`, NaN otherwise.
+
+- **`nextafter` at the range ends.** `nextafter(DBL_MAX, -inf)` returned
+  `-Inf` and `nextafter(±inf, ∓inf)` returned NaN. As with `double`, an
+  infinity now steps inward to `±(DBL_MAX, 0)`, which steps outward to
+  infinity and inward by one double-double ulp.
+
+- **Fortran `complex ** complex` now calls the C kernel `cpowdd`** instead of
+  a second `exp(w * log(z))` implementation in Fortran. A zero base
+  therefore follows the entry above.
+
+- **Fortran `nearest` steps one double-double ulp.** It used to step the
+  leading limb by one `double` ulp and zero the low limb — a move about 2^53
+  times too large that also discarded the low limb of its argument. It now
+  delegates to `nextafterdd` toward ±Inf, so
+  `nearest(nearest(x, 1), -1) == x`.
+
+- **Fortran `sum(array)` renormalizes with a full two-sum.** The whole-array
+  form finished with a fast two-sum that assumes the running total dominates
+  the accumulated error term; after heavy cancellation that does not hold and
+  low-order bits were dropped. It now matches `sum(array, dim)`.
+
+- **Fortran formatted `read` of `Inf`** into `real64x2` or `cmplx64x2` no
+  longer leaves NaN in the low limb. The split goes through `from_qp`, the
+  same conversion assignment from `real(16)` uses.
+
+- `ldexp` / `scalbn` no longer overflow or underflow spuriously when
+  `|n| > 1022` but the result is representable.
+
+### Changed
+
+- Fortran `modulo` delegates to the C kernel `modulodd` instead of
+  re-deriving the floored remainder from `fmoddd`. Results are unchanged.
+
 ## [0.12.0] — 2026-08-03
 
 Numeric results are unchanged on every platform this project has ever built
