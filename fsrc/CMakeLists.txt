@@ -58,16 +58,14 @@ add_custom_target(multifloatsf_sources ALL
     DEPENDS ${_SRC_QUAD} ${_SRC_NOQUAD})
 
 # In-tree multifloatsf library: picks the variant that matches the build
-# host's REAL(16) support. scripts/check_fortran_abi_sync.sh and the
-# cross-check tests point at this concrete file — keep a stable
-# `generated/multifloats.f90` symlink-style dispatch for them.
+# host's REAL(16) support. That variant is also copied to a stable
+# `generated/multifloats.f90`, which scripts/check_fortran_abi_sync.sh
+# greps for the bind(c) surface.
 if(FORTRAN_HAS_REAL16)
     set(_GENERATED_SRC ${_SRC_QUAD})
 else()
     set(_GENERATED_SRC ${_SRC_NOQUAD})
 endif()
-# Compatibility alias expected by scripts/check_fortran_abi_sync.sh which
-# greps generated/multifloats.f90 for the bind(c) surface.
 set(_COMPAT_SRC ${_GENERATED_DIR}/multifloats.f90)
 add_custom_command(
     OUTPUT ${_COMPAT_SRC}
