@@ -1374,7 +1374,10 @@ contains
         else
             pivot = x%limbs(1)
         end if
-        res = sign(1.0_dp, pivot) < 0.0_dp
+        ! Read the sign bit directly: SIGN(1, -0.0) only reports the sign
+        ! of a negative zero under standard semantics, which ifx does not
+        ! enable by default (-assume nominus0).
+        res = transfer(pivot, 0_int64) < 0_int64
     end function
 
     elemental function dd_neg(x) result(res)

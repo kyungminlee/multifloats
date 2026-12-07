@@ -90,10 +90,13 @@ endif()
 # The library targets export no compile options, and the tests build as plain
 # consumers — except on Intel, whose default -fp-model=fast makes main() set
 # FTZ/DAZ at startup (subnormal limbs then read as zero inside the library)
-# and relaxes the tests' own reference arithmetic.
+# and relaxes the tests' own reference arithmetic. ifx also defaults to
+# -assume nominus0, under which the tests' SIGN(1, -0.0) checks cannot see a
+# negative zero.
 function(mf_test_fp_model name)
     target_compile_options(${name} PRIVATE
-        $<$<OR:$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>,$<COMPILE_LANG_AND_ID:Fortran,IntelLLVM>>:-fp-model=precise>)
+        $<$<OR:$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>,$<COMPILE_LANG_AND_ID:Fortran,IntelLLVM>>:-fp-model=precise>
+        "$<$<COMPILE_LANG_AND_ID:Fortran,IntelLLVM>:SHELL:-assume minus0>")
 endfunction()
 
 function(mf_add_cpp_executable name source)
@@ -111,6 +114,12 @@ function(mf_add_fortran_executable name source)
     cmake_parse_arguments(PARSE_ARGV 2 ARG "" "" "LINK")
     add_executable(${name} ${source})
     target_link_libraries(${name} PRIVATE multifloatsf ${ARG_LINK})
+    # multifloatsf drags in the C++ archive, and CMake then prefers the C++
+    # driver for the link. gfortran puts `main` in the program's object, so
+    # that happens to work; ifx supplies it from its runtime (for_main.o),
+    # which only the Fortran driver adds. The library needs no C++ runtime,
+    # so the Fortran driver is the right one everywhere.
+    set_target_properties(${name} PROPERTIES LINKER_LANGUAGE Fortran)
     mf_test_fp_model(${name})
 endfunction()
 
@@ -260,6 +269,12 @@ if(BUILD_TESTING)
     # -lquadmath automatically; libstdc++ is added explicitly since the
     # Fortran driver doesn't link it by default.
     set_target_properties(cpp_crosscheck PROPERTIES LINKER_LANGUAGE Fortran)
+    # ifx would otherwise link its own Fortran `main` next to the C++ one.
+    target_link_options(cpp_crosscheck PRIVATE
+        $<$<Fortran_COMPILER_ID:IntelLLVM>:-nofor-main>)
+    # Linked by the Fortran driver, which may default to PIE where the C++
+    # compiler does not (icpx objects under a distro gfortran).
+    set_target_properties(cpp_crosscheck PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_link_libraries(cpp_crosscheck PRIVATE stdc++)
     add_test(NAME crosscheck_cpp_fortran COMMAND cpp_crosscheck 5000 0xc0ffee)
 

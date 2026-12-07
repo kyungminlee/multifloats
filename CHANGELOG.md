@@ -27,6 +27,10 @@ Dates are ISO-8601 UTC.
   explicit `-ffp-contract=fast` or `-ffast-math` on an FMA target still
   changes the low limb by rounding (accuracy is unaffected).
 - `rsqrt(+inf)` returned NaN; it now returns `+0`.
+- **Fortran `sign(x, y)` ignored the sign of a negative-zero `y` when built
+  with ifx**, returning `+|x|`. ifx defaults to `-assume nominus0`, under which
+  the intrinsic `SIGN` the module relied on does not see `-0.0`. The module now
+  reads the sign bit directly, independent of that option.
 
 ### Changed
 
