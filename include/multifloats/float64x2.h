@@ -42,18 +42,10 @@
 
 #ifdef __cplusplus
 
-// Every error-free transformation here (two_prod, reduce_pi_half, erfc x-split,
-// matmul mac_inl, ...) depends on std::fma being IEEE-compliant: a single
-// multiply-add with one rounding. C99/C++ guarantees this for conforming
-// implementations — including the software fallback when the target lacks
-// a hardware FMA instruction. The one common way to break that guarantee is
-// -ffast-math, which lets the compiler rewrite fma into a non-rounded sequence
-// or fold it with surrounding expressions. Refuse to build in that mode: the
-// DD arithmetic would silently collapse to plain double precision.
-#if defined(__FAST_MATH__)
-#  error "multifloats cannot be built with -ffast-math: it breaks the IEEE " \
-         "semantics of std::fma that every error-free transformation relies " \
-         "on. Drop -ffast-math (and -funsafe-math-optimizations) and rebuild."
+// The CMake targets put no language-standard requirement on consumers, so
+// say it here rather than fail somewhere inside <charconv>.
+#if __cplusplus < 201703L
+#  error "multifloats: the C++ interface requires C++17 or later (-std=c++17)."
 #endif
 
 #include <cfenv>
@@ -70,9 +62,113 @@
 #include <system_error>
 #include <type_traits>
 
+// ---- Strict floating-point semantics for the inline arithmetic --------------
+//
+// The operators below are compiled into the consumer's translation units, so
+// they run under the consumer's floating-point options, and two common
+// defaults change what they compute:
+//
+//   * icx/icpx default to -fp-model=fast, which reassociates. That cancels the
+//     error-free transformations algebraically and collapses every result to
+//     plain double precision.
+//   * GCC defaults to -ffp-contract=fast, which on an FMA target fuses a
+//     product into the addition that consumes it. Accuracy survives, but the
+//     low limb no longer matches the compiled library bit for bit.
+//
+// -ffast-math (or any of its parts) is worse on both counts, and also lets
+// the compiler assume NaN and infinity never occur.
+//
+// None of this is left to the consumer's command line:
+//
+//   * Clang family: everything between MULTIFLOATS_FP_STRICT_BEGIN and _END is
+//     compiled with precise semantics and contraction off, whatever the
+//     command line says. (An explicit -ffp-contract=fast or -ffast-math on an
+//     FMA target still fuses in the backend; that only costs
+//     bit-reproducibility, not accuracy.)
+//   * GCC, default options: only contraction is at stake, and each product
+//     that feeds an addition goes through MULTIFLOATS_NO_CONTRACT, where
+//     `__builtin_assoc_barrier` hides the multiply from the FMA-forming pass
+//     at no cost.
+//   * GCC, value-unsafe options (-ffast-math, -Ofast, -fassociative-math,
+//     -ffinite-math-only, ...): GCC's fast-math switches are per function, so
+//     the region is compiled under `#pragma GCC optimize` with them turned
+//     back off. GCC will not inline such a function into a fast-math caller,
+//     so each operator becomes a real call: correct, but slower than a build
+//     without those options.
+//
+// Inside the region nothing goes through the <cmath> / <limits> inline
+// wrappers, because those are compiled under the consumer's options: under
+// -ffinite-math-only their classification tests fold to constants and the
+// compiler assumes their results are never NaN or infinity. NaN/infinity
+// tests use detail::isnan_ and friends (bit tests), and math calls go
+// through MULTIFLOATS_MATH: on GCC the __builtin_ spelling, which takes the
+// semantics of the calling function; on Clang, where the pragmas already
+// cover the call site and several of these builtins are rejected in a
+// constexpr function, the std:: one.
+// The CMake package still exports -ffp-contract=off / -fp-model=precise
+// (cmake/FloatingPointSemantics.cmake) for the consumer's own
+// double-precision code paths that feed these operators.
+#if defined(__clang__)
+#  define MULTIFLOATS_FP_STRICT_BEGIN                                          \
+    _Pragma("float_control(push)") _Pragma("float_control(precise, on)")      \
+    _Pragma("clang fp contract(off)")
+#  define MULTIFLOATS_FP_STRICT_END _Pragma("float_control(pop)")
+#elif defined(__GNUC__) &&                                                     \
+    (defined(__FAST_MATH__) || defined(__ASSOCIATIVE_MATH__) ||                \
+     defined(__RECIPROCAL_MATH__) || defined(__NO_SIGNED_ZEROS__) ||           \
+     (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__))
+#  define MULTIFLOATS_FP_STRICT_BEGIN                                          \
+    _Pragma("GCC push_options")                                                \
+    _Pragma("GCC optimize(\"no-fast-math\")")                                  \
+    _Pragma("GCC optimize(\"no-unsafe-math-optimizations\")")                  \
+    _Pragma("GCC optimize(\"no-associative-math\")")                           \
+    _Pragma("GCC optimize(\"no-reciprocal-math\")")                            \
+    _Pragma("GCC optimize(\"no-finite-math-only\")")                           \
+    _Pragma("GCC optimize(\"signed-zeros\")")                                  \
+    _Pragma("GCC optimize(\"fp-contract=off\")")
+#  define MULTIFLOATS_FP_STRICT_END _Pragma("GCC pop_options")
+#else
+#  define MULTIFLOATS_FP_STRICT_BEGIN
+#  define MULTIFLOATS_FP_STRICT_END
+#endif
+#if defined(__GNUC__) && !defined(__clang__)
+#  define MULTIFLOATS_MATH(fn) __builtin_##fn
+#else
+#  define MULTIFLOATS_MATH(fn) std::fn
+#endif
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
+#  define MULTIFLOATS_NO_CONTRACT(expr) __builtin_assoc_barrier(expr)
+#else
+#  define MULTIFLOATS_NO_CONTRACT(expr) (expr)
+#endif
+
+MULTIFLOATS_FP_STRICT_BEGIN
+
 namespace multifloats {
 
 namespace detail {
+
+// Classification by bit pattern, so the answer does not depend on whether the
+// consumer's options let the compiler assume non-finite values away. The
+// argument is taken by reference on purpose: under -ffinite-math-only Clang
+// marks every by-value floating-point parameter as "never NaN or infinity"
+// (pragmas do not undo that) and would fold these tests to constants.
+constexpr std::uint64_t abs_bits_(double const &x) {
+  return __builtin_bit_cast(std::uint64_t, x) & 0x7fffffffffffffffULL;
+}
+constexpr bool isnan_(double const &x) { return abs_bits_(x) > 0x7ff0000000000000ULL; }
+constexpr bool isinf_(double const &x) { return abs_bits_(x) == 0x7ff0000000000000ULL; }
+constexpr bool isfinite_(double const &x) { return abs_bits_(x) < 0x7ff0000000000000ULL; }
+constexpr bool signbit_(double const &x) {
+  return (__builtin_bit_cast(std::uint64_t, x) >> 63) != 0;
+}
+constexpr int fpclassify_(double const &x) {
+  std::uint64_t b = abs_bits_(x);
+  if (b == 0) return FP_ZERO;
+  if (b < 0x0010000000000000ULL) return FP_SUBNORMAL;
+  if (b < 0x7ff0000000000000ULL) return FP_NORMAL;
+  return b == 0x7ff0000000000000ULL ? FP_INFINITE : FP_NAN;
+}
 
 // =============================================================================
 // Error-free transformations (inputs by value to avoid aliasing pitfalls).
@@ -98,12 +194,16 @@ constexpr void fast_two_sum(T a, T b, T &sum, T &err) {
   sum = s;
 }
 
-template <typename T> constexpr T one_prod(T a, T b) { return a * b; }
+// A product that is about to be added to something. The barrier keeps GCC
+// from fusing it into that addition as an FMA (see MULTIFLOATS_NO_CONTRACT).
+template <typename T> constexpr T one_prod(T a, T b) {
+  return MULTIFLOATS_NO_CONTRACT(a * b);
+}
 
 template <typename T>
 constexpr void two_prod(T a, T b, T &prod, T &err) {
   T p = a * b;
-  err = std::fma(a, b, -p);
+  err = MULTIFLOATS_MATH(fma)(a, b, -p);
   prod = p;
 }
 
@@ -207,7 +307,7 @@ struct float64x2 {
     double s = limbs[0] + rhs.limbs[0];
     // Non-finite: the EFT below would propagate NaN into limbs[1];
     // short-circuit and let IEEE produce the correct leading limb.
-    if (!std::isfinite(s)) {
+    if (!detail::isfinite_(s)) {
       out.limbs[0] = s;
       return out;
     }
@@ -232,7 +332,7 @@ struct float64x2 {
   constexpr float64x2 operator-(float64x2 const &rhs) const {
     float64x2 out;
     double s = limbs[0] - rhs.limbs[0];
-    if (!std::isfinite(s)) {
+    if (!detail::isfinite_(s)) {
       out.limbs[0] = s;
       return out;
     }
@@ -260,7 +360,7 @@ struct float64x2 {
     // or either input is ±Inf/NaN (e.g. inf*2 → p00=inf, e00=fma(inf,
     // 2,-inf)=NaN). Short-circuit so the EFT residual doesn't contaminate
     // out.limbs[1]; IEEE supplies the correct leading limb in p00.
-    if (!std::isfinite(p00)) {
+    if (!detail::isfinite_(p00)) {
       out.limbs[0] = p00;
       return out;
     }
@@ -276,7 +376,7 @@ struct float64x2 {
   constexpr float64x2 operator/(float64x2 const &rhs) const {
     // Dekker-style: q1 = hi/rhs.hi, refine once.
     double q1 = limbs[0] / rhs.limbs[0];
-    if (!std::isfinite(q1)) {
+    if (!detail::isfinite_(q1)) {
       // Mirror q1 into the lo limb so a non-finite result propagates
       // through both limbs. Otherwise isnan/isinf checks against the lo
       // limb would spuriously report "finite" on a NaN/Inf DD.
@@ -285,7 +385,7 @@ struct float64x2 {
       out.limbs[1] = q1;
       return out;
     }
-    if (!std::isfinite(rhs.limbs[0])) {
+    if (!detail::isfinite_(rhs.limbs[0])) {
       // Finite / ±Inf — q1 is ±0; the correct DD is {±0, 0}, which
       // default-initialization already gives us.
       float64x2 out;
@@ -1308,7 +1408,7 @@ inline constexpr float64x2 fabs(float64x2 const &x) {
   // All limbs are a (possibly signed) zero: return canonical +0 so
   // fabs((-0, 0)) yields (+0, +0), matching IEEE fabs(-0.0) = +0.0.
   if (i == 2) return float64x2();
-  return std::signbit(x.limbs[i]) ? -x : x;
+  return detail::signbit_(x.limbs[i]) ? -x : x;
 }
 
 /// @brief Minimum of two double-doubles (NaN-as-missing-data, like C `fmin`).
@@ -1336,7 +1436,7 @@ inline constexpr float64x2 fmax(float64x2 const &a, float64x2 const &b) {
 
 inline constexpr float64x2 _nan_dd() {
   float64x2 r;
-  r.limbs[0] = std::numeric_limits<double>::quiet_NaN();
+  r.limbs[0] = __builtin_nan("");
   r.limbs[1] = 0.0;
   return r;
 }
@@ -1354,7 +1454,7 @@ inline constexpr float64x2 _negzero_dd() {
 inline constexpr float64x2 _max_ordered(float64x2 const &a,
                                         float64x2 const &b) {
   if (a.limbs[0] == 0.0 && b.limbs[0] == 0.0) {
-    return (std::signbit(a.limbs[0]) && std::signbit(b.limbs[0]))
+    return (detail::signbit_(a.limbs[0]) && detail::signbit_(b.limbs[0]))
                ? _negzero_dd()
                : float64x2();
   }
@@ -1364,7 +1464,7 @@ inline constexpr float64x2 _max_ordered(float64x2 const &a,
 inline constexpr float64x2 _min_ordered(float64x2 const &a,
                                         float64x2 const &b) {
   if (a.limbs[0] == 0.0 && b.limbs[0] == 0.0) {
-    return (std::signbit(a.limbs[0]) || std::signbit(b.limbs[0]))
+    return (detail::signbit_(a.limbs[0]) || detail::signbit_(b.limbs[0]))
                ? _negzero_dd()
                : float64x2();
   }
@@ -1376,7 +1476,7 @@ inline constexpr float64x2 _min_ordered(float64x2 const &a,
 // the answer and the caller should stop.
 inline constexpr bool _nan_num_short(float64x2 const &a, float64x2 const &b,
                                      float64x2 &out) {
-  bool an = std::isnan(a.limbs[0]), bn = std::isnan(b.limbs[0]);
+  bool an = detail::isnan_(a.limbs[0]), bn = detail::isnan_(b.limbs[0]);
   if (an && bn) { out = _nan_dd(); return true; }
   if (an) { out = b; return true; }
   if (bn) { out = a; return true; }
@@ -1385,13 +1485,13 @@ inline constexpr bool _nan_num_short(float64x2 const &a, float64x2 const &b,
 
 /// @brief Maximum, propagating NaN and treating +0 as greater than -0 (C23).
 inline constexpr float64x2 fmaximum(float64x2 const &a, float64x2 const &b) {
-  if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
+  if (detail::isnan_(a.limbs[0]) || detail::isnan_(b.limbs[0])) return _nan_dd();
   return _max_ordered(a, b);
 }
 
 /// @brief Minimum, propagating NaN and treating -0 as less than +0 (C23).
 inline constexpr float64x2 fminimum(float64x2 const &a, float64x2 const &b) {
-  if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
+  if (detail::isnan_(a.limbs[0]) || detail::isnan_(b.limbs[0])) return _nan_dd();
   return _min_ordered(a, b);
 }
 
@@ -1437,14 +1537,14 @@ inline constexpr float64x2 _min_mag_ordered(float64x2 const &a,
 /// @brief Value with the larger magnitude (C23 `fmaximum_mag`).
 inline constexpr float64x2 fmaximum_mag(float64x2 const &a,
                                          float64x2 const &b) {
-  if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
+  if (detail::isnan_(a.limbs[0]) || detail::isnan_(b.limbs[0])) return _nan_dd();
   return _max_mag_ordered(a, b);
 }
 
 /// @brief Value with the smaller magnitude (C23 `fminimum_mag`).
 inline constexpr float64x2 fminimum_mag(float64x2 const &a,
                                          float64x2 const &b) {
-  if (std::isnan(a.limbs[0]) || std::isnan(b.limbs[0])) return _nan_dd();
+  if (detail::isnan_(a.limbs[0]) || detail::isnan_(b.limbs[0])) return _nan_dd();
   return _min_mag_ordered(a, b);
 }
 
@@ -1478,14 +1578,14 @@ inline constexpr bool signbit(float64x2 const &x) {
   // the first nonzero limb. Fall through to signbit(hi) when every limb
   // is a (possibly signed) zero, preserving IEEE -0 semantics.
   std::size_t i = detail::first_nonzero_limb_index(x);
-  return std::signbit(x.limbs[i == 2 ? 0 : i]);
+  return detail::signbit_(x.limbs[i == 2 ? 0 : i]);
 }
 
 /// @brief True if `x` is finite.
 inline constexpr bool isfinite(float64x2 const &x) {
   // A DD with finite hi and non-finite lo is classified non-finite.
   for (std::size_t i = 0; i < 2; ++i) {
-    if (!std::isfinite(x.limbs[i])) return false;
+    if (!detail::isfinite_(x.limbs[i])) return false;
   }
   return true;
 }
@@ -1496,7 +1596,7 @@ inline constexpr bool isinf(float64x2 const &x) {
   // hi and an inf lo (non-canonical but constructible via the C ABI) should
   // classify as inf, not "neither finite nor inf".
   for (std::size_t i = 0; i < 2; ++i) {
-    if (std::isinf(x.limbs[i])) return true;
+    if (detail::isinf_(x.limbs[i])) return true;
   }
   return false;
 }
@@ -1504,14 +1604,14 @@ inline constexpr bool isinf(float64x2 const &x) {
 /// @brief True if `x` is NaN.
 inline constexpr bool isnan(float64x2 const &x) {
   for (std::size_t i = 0; i < 2; ++i) {
-    if (std::isnan(x.limbs[i])) return true;
+    if (detail::isnan_(x.limbs[i])) return true;
   }
   return false;
 }
 
 /// @brief C99 floating-point classification of `x` (`FP_NAN`, `FP_INFINITE`, ...).
 inline constexpr int fpclassify(float64x2 const &x) {
-  return std::fpclassify(x.limbs[0]);
+  return detail::fpclassify_(x.limbs[0]);
 }
 
 /// @brief Scale by a power of two, `x * 2**n`.
@@ -1523,10 +1623,10 @@ inline constexpr float64x2 ldexp(float64x2 const &x, int n) {
   // x * 2**n is representable (e.g. ldexp(2**-1000, 1500)), so scale each
   // limb with std::ldexp there.
   if (n >= -1022 && n <= 1023) {
-    double scale = std::ldexp(1.0, n);
+    double scale = MULTIFLOATS_MATH(ldexp)(1.0, n);
     return {x.limbs[0] * scale, x.limbs[1] * scale};
   }
-  return {std::ldexp(x.limbs[0], n), std::ldexp(x.limbs[1], n)};
+  return {MULTIFLOATS_MATH(ldexp)(x.limbs[0], n), MULTIFLOATS_MATH(ldexp)(x.limbs[1], n)};
 }
 
 /// @brief Scale by a power of two, `x * 2**n`.
@@ -1537,13 +1637,13 @@ inline constexpr float64x2 scalbn(float64x2 const &x, int n) {
 
 /// @brief Unbiased radix-2 exponent of `x`, as an `int`.
 inline constexpr int ilogb(float64x2 const &x) {
-  return std::ilogb(x.limbs[0]);
+  return MULTIFLOATS_MATH(ilogb)(x.limbs[0]);
 }
 
 // C23 llogb: same as ilogb but returns long.
 /// @brief Unbiased radix-2 exponent of `x`, as a `long`.
 inline constexpr long llogb(float64x2 const &x) {
-  return static_cast<long>(std::ilogb(x.limbs[0]));
+  return static_cast<long>(MULTIFLOATS_MATH(ilogb)(x.limbs[0]));
 }
 
 /// @brief Magnitude of `x` with the sign of `y`.
@@ -1573,11 +1673,11 @@ constexpr void renorm_fast(double &hi, double &lo) {
 inline constexpr float64x2 floor(float64x2 const &x) {
   if (x.limbs[0] == 0.0 && x.limbs[1] == 0.0) return x;  // preserve ±0
   float64x2 r;
-  double fl_hi = std::floor(x.limbs[0]);
+  double fl_hi = MULTIFLOATS_MATH(floor)(x.limbs[0]);
   if (fl_hi == x.limbs[0]) {
     // hi is already an integer; floor depends on the lo limb.
     r.limbs[0] = fl_hi;
-    r.limbs[1] = std::floor(x.limbs[1]);
+    r.limbs[1] = MULTIFLOATS_MATH(floor)(x.limbs[1]);
     detail::renorm_fast(r.limbs[0], r.limbs[1]);
   } else {
     r.limbs[0] = fl_hi;
@@ -1590,10 +1690,10 @@ inline constexpr float64x2 floor(float64x2 const &x) {
 inline constexpr float64x2 ceil(float64x2 const &x) {
   if (x.limbs[0] == 0.0 && x.limbs[1] == 0.0) return x;  // preserve ±0
   float64x2 r;
-  double cl_hi = std::ceil(x.limbs[0]);
+  double cl_hi = MULTIFLOATS_MATH(ceil)(x.limbs[0]);
   if (cl_hi == x.limbs[0]) {
     r.limbs[0] = cl_hi;
-    r.limbs[1] = std::ceil(x.limbs[1]);
+    r.limbs[1] = MULTIFLOATS_MATH(ceil)(x.limbs[1]);
     detail::renorm_fast(r.limbs[0], r.limbs[1]);
   } else {
     r.limbs[0] = cl_hi;
@@ -1604,7 +1704,7 @@ inline constexpr float64x2 ceil(float64x2 const &x) {
 
 /// @brief Round toward zero.
 inline constexpr float64x2 trunc(float64x2 const &x) {
-  return std::signbit(x.limbs[0]) ? -floor(-x) : floor(x);
+  return detail::signbit_(x.limbs[0]) ? -floor(-x) : floor(x);
 }
 
 /// @brief Round to nearest, halfway away from zero.
@@ -1619,13 +1719,13 @@ inline constexpr float64x2 round(float64x2 const &x) {
   //     closer to zero, so the correct rounded value is hi itself rather
   //     than hi ± 1 that std::round(lo) would add.
   float64x2 r;
-  double hi = std::round(x.limbs[0]);
+  double hi = MULTIFLOATS_MATH(round)(x.limbs[0]);
   if (hi == x.limbs[0]) {
     double lo = x.limbs[1];
     double rlo = 0.0;
     if      (lo ==  0.5 && hi <  0.0) rlo = 0.0;
     else if (lo == -0.5 && hi >  0.0) rlo = 0.0;
-    else                              rlo = std::round(lo);
+    else                              rlo = MULTIFLOATS_MATH(round)(lo);
     r.limbs[0] = hi;
     r.limbs[1] = rlo;
     detail::renorm_fast(r.limbs[0], r.limbs[1]);
@@ -1646,10 +1746,10 @@ inline constexpr float64x2 round(float64x2 const &x) {
 inline constexpr float64x2 nearbyint(float64x2 const &x) {
   if (x.limbs[0] == 0.0 && x.limbs[1] == 0.0) return x;  // preserve ±0 (rint/roundeven inherit)
   float64x2 r;
-  double hi = std::nearbyint(x.limbs[0]);
+  double hi = MULTIFLOATS_MATH(nearbyint)(x.limbs[0]);
   if (hi == x.limbs[0]) {
     r.limbs[0] = hi;
-    r.limbs[1] = std::nearbyint(x.limbs[1]);
+    r.limbs[1] = MULTIFLOATS_MATH(nearbyint)(x.limbs[1]);
     detail::renorm_fast(r.limbs[0], r.limbs[1]);
   } else {
     // Half-integer hi: std::nearbyint rounds to even and ignores lo, but
@@ -1722,14 +1822,14 @@ inline float64x2 round_for_fromfp(float64x2 const &x, int rnd) {
 
 /// @brief Round `x` to a signed integer of `width` bits using mode `rnd` (C23 `fromfp`).
 inline intmax_t fromfp(float64x2 const &x, int rnd, unsigned int width) {
-  if (std::isnan(x.limbs[0]) || std::isinf(x.limbs[0])) {
+  if (detail::isnan_(x.limbs[0]) || detail::isinf_(x.limbs[0])) {
     std::feraiseexcept(FE_INVALID);
     return INTMAX_MIN;
   }
   if (width == 0 || width > 63) width = 63;
   float64x2 r = detail::round_for_fromfp(x, rnd);
   // Range check against [-2^(width-1), 2^(width-1) - 1]. Compare in DD.
-  double upper_d = std::ldexp(1.0, static_cast<int>(width) - 1);  // 2^(w-1)
+  double upper_d = MULTIFLOATS_MATH(ldexp)(1.0, static_cast<int>(width) - 1);  // 2^(w-1)
   float64x2 upper = float64x2(upper_d) - float64x2(1.0);
   float64x2 lower = -float64x2(upper_d);
   if (r > upper || r < lower) {
@@ -1742,7 +1842,7 @@ inline intmax_t fromfp(float64x2 const &x, int rnd, unsigned int width) {
 
 /// @brief Round `x` to an unsigned integer of `width` bits using mode `rnd` (C23 `ufromfp`).
 inline uintmax_t ufromfp(float64x2 const &x, int rnd, unsigned int width) {
-  if (std::isnan(x.limbs[0]) || std::isinf(x.limbs[0])) {
+  if (detail::isnan_(x.limbs[0]) || detail::isinf_(x.limbs[0])) {
     std::feraiseexcept(FE_INVALID);
     return 0;
   }
@@ -1752,7 +1852,7 @@ inline uintmax_t ufromfp(float64x2 const &x, int rnd, unsigned int width) {
     std::feraiseexcept(FE_INVALID);
     return 0;
   }
-  double upper_d = std::ldexp(1.0, static_cast<int>(width));  // 2^w
+  double upper_d = MULTIFLOATS_MATH(ldexp)(1.0, static_cast<int>(width));  // 2^w
   float64x2 upper = float64x2(upper_d) - float64x2(1.0);
   if (r > upper) {
     std::feraiseexcept(FE_INVALID);
@@ -1822,22 +1922,22 @@ constexpr Int lround_adjust(float64x2 const &x, Int i) {
 
 /// @brief Round to nearest, halfway away from zero, returning `long`.
 inline constexpr long lround(float64x2 const &x) {
-  return detail::lround_adjust<long>(x, std::lround(x.limbs[0]));
+  return detail::lround_adjust<long>(x, MULTIFLOATS_MATH(lround)(x.limbs[0]));
 }
 
 /// @brief Round to nearest, halfway away from zero, returning `long long`.
 inline constexpr long long llround(float64x2 const &x) {
-  return detail::lround_adjust<long long>(x, std::llround(x.limbs[0]));
+  return detail::lround_adjust<long long>(x, MULTIFLOATS_MATH(llround)(x.limbs[0]));
 }
 
 /// @brief Round to integer in the current rounding mode, returning `long`.
 inline constexpr long lrint(float64x2 const &x) {
-  return std::lrint(rint(x).limbs[0]);
+  return MULTIFLOATS_MATH(lrint)(rint(x).limbs[0]);
 }
 
 /// @brief Round to integer in the current rounding mode, returning `long long`.
 inline constexpr long long llrint(float64x2 const &x) {
-  return std::llrint(rint(x).limbs[0]);
+  return MULTIFLOATS_MATH(llrint)(rint(x).limbs[0]);
 }
 
 // =============================================================================
@@ -1848,8 +1948,8 @@ inline constexpr long long llrint(float64x2 const &x) {
 inline constexpr float64x2 frexp(float64x2 const &x, int *exp) {
   float64x2 r;
   int e = 0;
-  r.limbs[0] = std::frexp(x.limbs[0], &e);
-  r.limbs[1] = std::ldexp(x.limbs[1], -e);
+  r.limbs[0] = MULTIFLOATS_MATH(frexp)(x.limbs[0], &e);
+  r.limbs[1] = MULTIFLOATS_MATH(ldexp)(x.limbs[1], -e);
   *exp = e;
   return r;
 }
@@ -1864,13 +1964,13 @@ inline constexpr float64x2 modf(float64x2 const &x, float64x2 *iptr) {
 
 /// @brief Scale by a power of two, `x * 2**n` (`long` exponent).
 inline constexpr float64x2 scalbln(float64x2 const &x, long n) {
-  return {std::scalbln(x.limbs[0], n), std::scalbln(x.limbs[1], n)};
+  return {MULTIFLOATS_MATH(scalbln)(x.limbs[0], n), MULTIFLOATS_MATH(scalbln)(x.limbs[1], n)};
 }
 
 /// @brief Unbiased radix-2 exponent of `x`, as a floating-point value.
 inline constexpr float64x2 logb(float64x2 const &x) {
   float64x2 r;
-  r.limbs[0] = std::logb(x.limbs[0]);
+  r.limbs[0] = MULTIFLOATS_MATH(logb)(x.limbs[0]);
   return r;
 }
 
@@ -1881,8 +1981,8 @@ inline constexpr float64x2 nextafter(float64x2 const &x, float64x2 const &y) {
   // the downward ulp halves at a power-of-2 boundary, so picking it there
   // would make the step 2× too small and break the round-trip identity
   // nextafter(nextafter(x, +inf), -inf) == x.
-  double ax = std::abs(x.limbs[0]);
-  double inf = std::numeric_limits<double>::infinity();
+  double ax = MULTIFLOATS_MATH(fabs)(x.limbs[0]);
+  double inf = __builtin_huge_val();
   // x.hi == 0 special: ulp_up(0) is min_subnormal ≈ 5e-324, and `ulp/2^53`
   // underflows to 0 — leaving us returning `x ± 0 == x`, which would loop
   // any caller that walks DD numbers via nextafter. Step by the smallest
@@ -1895,16 +1995,18 @@ inline constexpr float64x2 nextafter(float64x2 const &x, float64x2 const &y) {
   // largest finite value: an infinity steps inward to it, and it steps
   // outward to infinity.
   double dmax = std::numeric_limits<double>::max();
-  if (ax == inf) return float64x2(std::copysign(dmax, x.limbs[0]));
+  if (detail::isinf_(x.limbs[0])) {
+    return float64x2(MULTIFLOATS_MATH(copysign)(dmax, x.limbs[0]));
+  }
   // At |hi| == DBL_MAX the gap above is not finite; DBL_MAX is not a power
   // of two, so the gap below is the same ulp.
-  double ulp = (ax == dmax) ? ax - std::nextafter(ax, 0.0)
-                            : std::nextafter(ax, inf) - ax;
-  double eps = std::ldexp(ulp, -53);
+  double ulp = (ax == dmax) ? ax - MULTIFLOATS_MATH(nextafter)(ax, 0.0)
+                            : MULTIFLOATS_MATH(nextafter)(ax, inf) - ax;
+  double eps = MULTIFLOATS_MATH(ldexp)(ulp, -53);
   float64x2 r = (x < y) ? x + float64x2(eps) : x - float64x2(eps);
-  if (std::abs(r.limbs[0]) == dmax && r.limbs[1] != 0.0 &&
-      std::signbit(r.limbs[1]) == std::signbit(r.limbs[0])) {
-    return float64x2(std::copysign(inf, r.limbs[0]));
+  if (MULTIFLOATS_MATH(fabs)(r.limbs[0]) == dmax && r.limbs[1] != 0.0 &&
+      detail::signbit_(r.limbs[1]) == detail::signbit_(r.limbs[0])) {
+    return float64x2(MULTIFLOATS_MATH(copysign)(inf, r.limbs[0]));
   }
   return r;
 }
@@ -1927,7 +2029,7 @@ inline constexpr float64x2 nexttoward(float64x2 const &x, float64x2 const &y) {
 // becomes a qNaN.
 /// @brief C23 `canonicalize`: quiets a NaN, returns anything else unchanged.
 inline constexpr float64x2 canonicalize(float64x2 const &x) {
-  if (std::isnan(x.limbs[0])) {
+  if (detail::isnan_(x.limbs[0])) {
     float64x2 r;
     r.limbs[0] = x.limbs[0] + 0.0;  // sNaN → qNaN per IEEE 754
     r.limbs[1] = 0.0;
@@ -1980,7 +2082,7 @@ inline bool totalordermag(float64x2 const &a, float64x2 const &b) {
 // large to fit in the available NaN bits).
 /// @brief Extract the payload of the NaN `x` (C23 `getpayload`).
 inline float64x2 getpayload(float64x2 const &x) {
-  if (!std::isnan(x.limbs[0])) return float64x2();
+  if (!detail::isnan_(x.limbs[0])) return float64x2();
   unsigned long long bits;
   double hi = x.limbs[0];
   std::memcpy(&bits, &hi, sizeof bits);
@@ -1996,7 +2098,7 @@ inline int setpayload(float64x2 &x, float64x2 const &payload) {
   // Payload must be a non-negative integer < 2^51 to fit in the qNaN
   // mantissa bits. Anything else: leave x unchanged, return 1.
   double ph = payload.limbs[0];
-  if (!(ph >= 0.0) || ph != std::trunc(ph) || ph >= 0x1.0p51) {
+  if (!(ph >= 0.0) || ph != MULTIFLOATS_MATH(trunc)(ph) || ph >= 0x1.0p51) {
     return 1;
   }
   unsigned long long pl = static_cast<unsigned long long>(ph);
@@ -2015,7 +2117,7 @@ inline int setpayloadsig(float64x2 &x, float64x2 const &payload) {
   // payload in low 51 bits with at least one nonzero bit (else it's
   // an infinity). Caller must supply a nonzero payload.
   double ph = payload.limbs[0];
-  if (!(ph > 0.0) || ph != std::trunc(ph) || ph >= 0x1.0p51) {
+  if (!(ph > 0.0) || ph != MULTIFLOATS_MATH(trunc)(ph) || ph >= 0x1.0p51) {
     return 1;
   }
   unsigned long long pl = static_cast<unsigned long long>(ph);
@@ -2031,18 +2133,18 @@ inline int setpayloadsig(float64x2 &x, float64x2 const &payload) {
 // of x. Forward to nextafter with a sentinel ±inf.
 /// @brief Least representable double-double greater than `x` (C23 `nextup`).
 inline constexpr float64x2 nextup(float64x2 const &x) {
-  return nextafter(x, float64x2(std::numeric_limits<double>::infinity()));
+  return nextafter(x, float64x2(__builtin_huge_val()));
 }
 /// @brief Greatest representable double-double less than `x` (C23 `nextdown`).
 inline constexpr float64x2 nextdown(float64x2 const &x) {
-  return nextafter(x, float64x2(-std::numeric_limits<double>::infinity()));
+  return nextafter(x, float64x2(-__builtin_huge_val()));
 }
 
 // libquadmath nanq parity. The tag string encodes the NaN payload via
 // std::nan; lo is set to 0 so the result is a canonical DD NaN.
 /// @brief Quiet NaN with the payload parsed from `tagp`.
 inline float64x2 nan(const char *tagp) {
-  return float64x2(std::nan(tagp ? tagp : ""), 0.0);
+  return float64x2(MULTIFLOATS_MATH(nan)(tagp ? tagp : ""), 0.0);
 }
 
 // =============================================================================
@@ -2077,19 +2179,19 @@ inline constexpr float64x2 fmod(float64x2 const &x, float64x2 const &y) {
   while (true) {
     if (r.limbs[0] < 0.0) {
       double r_abs = -r.limbs[0];
-      int gap = std::ilogb(r_abs) - std::ilogb(ay.limbs[0]);
+      int gap = MULTIFLOATS_MATH(ilogb)(r_abs) - MULTIFLOATS_MATH(ilogb)(ay.limbs[0]);
       if (gap <= 0) {
         r = r + ay;
       } else if (gap <= 53) {
-        double q = std::trunc(r_abs / ay.limbs[0]) + 1.0;
+        double q = MULTIFLOATS_MATH(trunc)(r_abs / ay.limbs[0]) + 1.0;
         r = r + ay * float64x2(q);
       } else {
         r = r + (trunc(-r / ay) + float64x2(1.0)) * ay;
       }
     } else if (r >= ay) {
-      int gap = std::ilogb(r.limbs[0]) - std::ilogb(ay.limbs[0]);
+      int gap = MULTIFLOATS_MATH(ilogb)(r.limbs[0]) - MULTIFLOATS_MATH(ilogb)(ay.limbs[0]);
       if (gap <= 53) {
-        double q = std::trunc(r.limbs[0] / ay.limbs[0]);
+        double q = MULTIFLOATS_MATH(trunc)(r.limbs[0] / ay.limbs[0]);
         r = (q <= 1.0) ? (r - ay) : (r - ay * float64x2(q));
       } else {
         r = r - trunc(r / ay) * ay;
@@ -2127,8 +2229,8 @@ inline constexpr float64x2 powi(float64x2 base, int n) {
   // flushes signed zero (so −0 would come out +0) and 1/(0,0) leaves a
   // non-canonical lo=∞.
   if (base.limbs[0] == 0.0 && base.limbs[1] == 0.0) {
-    double s = (n & 1) ? std::copysign(1.0, base.limbs[0]) : 1.0;
-    double mag = (n > 0) ? 0.0 : std::numeric_limits<double>::infinity();
+    double s = (n & 1) ? MULTIFLOATS_MATH(copysign)(1.0, base.limbs[0]) : 1.0;
+    double mag = (n > 0) ? 0.0 : __builtin_huge_val();
     return float64x2(s * mag, 0.0);
   }
   bool neg = (n < 0);
@@ -2181,7 +2283,7 @@ inline constexpr float64x2 fdim(float64x2 const &x, float64x2 const &y) {
   // C requires fdim to return NaN when either argument is NaN; the bare
   // `x > y` comparison is false for NaN and would wrongly yield 0.
   if (x.limbs[0] != x.limbs[0] || y.limbs[0] != y.limbs[0])
-    return float64x2(std::numeric_limits<double>::quiet_NaN());
+    return float64x2(__builtin_nan(""));
   return (x > y) ? (x - y) : float64x2();
 }
 
@@ -2213,11 +2315,11 @@ inline constexpr float64x2 lerp(float64x2 const &a, float64x2 const &b,
 
 /// @brief Square root.
 inline constexpr float64x2 sqrt(float64x2 const &x) {
-  double c = std::sqrt(x.limbs[0]);
+  double c = MULTIFLOATS_MATH(sqrt)(x.limbs[0]);
   // Bail on 0, -0, negative, NaN, +Inf — the refinement step would compute
   // `inf - inf = NaN` for +Inf and `0 / 0` for 0. Leading-limb sqrt handles
   // every IEEE special case.
-  if (!(x.limbs[0] > 0.0) || !std::isfinite(c)) {
+  if (!(x.limbs[0] > 0.0) || !detail::isfinite_(x.limbs[0])) {
     float64x2 r;
     r.limbs[0] = c;
     return r;
@@ -2242,10 +2344,12 @@ inline constexpr float64x2 sqrt(float64x2 const &x) {
 // |x| just below DBL_MAX.
 /// @brief Reciprocal square root, `1/sqrt(x)`.
 inline constexpr float64x2 rsqrt(float64x2 const &x) {
-  double c = 1.0 / std::sqrt(x.limbs[0]);
+  double c = 1.0 / MULTIFLOATS_MATH(sqrt)(x.limbs[0]);
   // Bail on 0, -0, negative, NaN, +Inf for the same reasons sqrt does:
   // refinement would compute 0/0 or inf−inf otherwise.
-  if (!(x.limbs[0] > 0.0) || !std::isfinite(c)) {
+  // The test is on the input, not on c: rsqrt(+Inf) has the finite seed
+  // c = 0, and the refinement would turn it into inf·0 = NaN.
+  if (!(x.limbs[0] > 0.0) || !detail::isfinite_(x.limbs[0])) {
     float64x2 r;
     r.limbs[0] = c;
     return r;
@@ -2276,11 +2380,11 @@ inline constexpr float64x2 rsqrt(float64x2 const &x) {
 
 /// @brief Cube root.
 inline constexpr float64x2 cbrt(float64x2 const &x) {
-  const double s = std::cbrt(x.limbs[0]);
+  const double s = MULTIFLOATS_MATH(cbrt)(x.limbs[0]);
   // Bail on 0/-0/±Inf/NaN — the residual would compute `inf - inf` for ±Inf
   // and `0/0` for ±0, poisoning both limbs. std::cbrt already returns the
   // correctly-signed special-value result for the leading limb.
-  if (x.limbs[0] == 0.0 || !std::isfinite(s)) {
+  if (x.limbs[0] == 0.0 || !detail::isfinite_(x.limbs[0])) {
     float64x2 r;
     r.limbs[0] = s;
     return r;
@@ -2294,9 +2398,9 @@ inline constexpr float64x2 cbrt(float64x2 const &x) {
 /// @brief Euclidean distance `sqrt(x^2 + y^2)`, with overflow-safe scaling.
 inline constexpr float64x2 hypot(float64x2 const &x, float64x2 const &y) {
   // Defer to libm's hypot for non-finite so inf/NaN propagate correctly.
-  if (!std::isfinite(x.limbs[0]) || !std::isfinite(y.limbs[0])) {
+  if (!detail::isfinite_(x.limbs[0]) || !detail::isfinite_(y.limbs[0])) {
     float64x2 r;
-    r.limbs[0] = std::hypot(x.limbs[0], y.limbs[0]);
+    r.limbs[0] = MULTIFLOATS_MATH(hypot)(x.limbs[0], y.limbs[0]);
     r.limbs[1] = 0.0;
     return r;
   }
@@ -2311,19 +2415,19 @@ inline constexpr float64x2 hypot(float64x2 const &x, float64x2 const &y) {
   // `ldexp(x, k)` are bit-identical, but the multiply is one FP op while
   // ldexp is a libm call. `e` comes from `ilogb(big.hi)` on a finite
   // non-zero input, so `|e| ≤ 1023`; `2^(-e)` and `2^e` are both finite.
-  int e = std::ilogb(big.limbs[0]);
-  double down = std::ldexp(1.0, -e);
+  int e = MULTIFLOATS_MATH(ilogb)(big.limbs[0]);
+  double down = MULTIFLOATS_MATH(ldexp)(1.0, -e);
   big.limbs[0]   *= down; big.limbs[1]   *= down;
   small.limbs[0] *= down; small.limbs[1] *= down;
   float64x2 ratio = small / big;
   float64x2 root = big * sqrt(float64x2(1.0) + ratio * ratio);
   float64x2 r;
-  double up = std::ldexp(1.0, e);
+  double up = MULTIFLOATS_MATH(ldexp)(1.0, e);
   r.limbs[0] = root.limbs[0] * up;
   r.limbs[1] = root.limbs[1] * up;
   // Overflow: true result exceeds double's range. Zero the trailing limb so
   // callers see a clean inf rather than (inf, NaN).
-  if (!std::isfinite(r.limbs[0])) r.limbs[1] = 0.0;
+  if (!detail::isfinite_(r.limbs[0])) r.limbs[1] = 0.0;
   return r;
 }
 
@@ -2467,7 +2571,7 @@ void      yn (int n1, int n2, float64x2 const &x, float64x2 *out);
 
 /// @brief True if `x` is normal (finite, nonzero, not subnormal).
 inline constexpr bool isnormal(float64x2 const &x) {
-  return std::isnormal(x.limbs[0]);
+  return detail::fpclassify_(x.limbs[0]) == FP_NORMAL;
 }
 
 /// @brief True if `x > y` (quiet for NaN operands).
@@ -2719,6 +2823,13 @@ inline std::complex<float64x2> cexpi(float64x2 const &x) {
   return std::complex<float64x2>(c, s);
 }
 } // namespace multifloats
+
+MULTIFLOATS_FP_STRICT_END
+
+#undef MULTIFLOATS_FP_STRICT_BEGIN
+#undef MULTIFLOATS_FP_STRICT_END
+#undef MULTIFLOATS_NO_CONTRACT
+#undef MULTIFLOATS_MATH
 
 #endif  /* __cplusplus */
 

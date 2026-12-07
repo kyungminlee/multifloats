@@ -15,6 +15,10 @@
 // `std::to_chars_result` is ABI-stable (plain `{char*, errc}`), so the
 // 5-arg `to_chars` is safe to define out-of-line here.
 
+// Must stay the first include: it pins strict IEEE semantics for everything
+// below, standard headers included, whatever the command line says.
+#include "fp_strict.hh"
+
 #include "multifloats.h"
 
 #include <charconv>

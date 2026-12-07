@@ -55,9 +55,11 @@ behavior (`trig_arg_too_large` / `pi_trig_arg_too_large` — see
 [Architecture §2](architecture.md)). A UBSan hit on such a cast usually means a
 guard is missing or fires too late.
 
-Do **not** debug under `-ffast-math` — the header refuses to compile with
-`__FAST_MATH__` set, because it silently collapses the DD arithmetic to plain
-double.
+Avoid debugging under `-ffast-math`. The header-inline operators protect
+themselves (see `MULTIFLOATS_FP_STRICT_BEGIN` in `float64x2.h`), but test
+code's own `double` expressions do not. The library sources pin strict semantics through
+`src/fp_strict.hh`; only Clang/icpx with `-ffinite-math-only` reaching them
+is rejected.
 
 ## gdb on a DD value
 

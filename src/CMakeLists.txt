@@ -74,7 +74,7 @@ option(MULTIFLOATS_BUILD_SHARED
 # packaging differences (soname, hardening flags, LTO archiver) stay on the
 # individual targets below.
 function(_mf_configure_objects tgt)
-    target_compile_features(${tgt} PUBLIC cxx_std_17)
+    target_compile_features(${tgt} PRIVATE cxx_std_17)
     target_include_directories(${tgt}
         PUBLIC $<BUILD_INTERFACE:${MULTIFLOATS_PUBLIC_INCLUDE_DIR}>
                $<BUILD_INTERFACE:${MULTIFLOATS_GENERATED_INCLUDE_DIR}>
@@ -93,9 +93,9 @@ function(_mf_configure_objects tgt)
             VISIBILITY_INLINES_HIDDEN ON)
     endif()
 
-    # Correctness — strict FP semantics, PUBLIC so consumers compiling the
-    # header-inline error-free transformations get them too. Rationale and
-    # measurements: cmake/FloatingPointSemantics.cmake.
+    # Correctness — strict FP semantics for the library's own sources
+    # (PRIVATE; consumers get no flags, the header protects itself).
+    # Rationale and measurements: cmake/FloatingPointSemantics.cmake.
     multifloats_pin_fp_semantics(${tgt} LANG CXX)
 
     if(NOT MULTIFLOATS_MM_DISPATCH)

@@ -26,15 +26,24 @@ retrieve the investigation behind one, search commit messages:
 The following are load-bearing; break one and the library silently
 produces wrong answers or ships with the wrong ABI tag.
 
-- **`-ffast-math` is forbidden.** `include/multifloats/float64x2.h` emits an
-  `#error`
-  when `__FAST_MATH__` is defined. DD arithmetic relies on strict
-  IEEE rounding of `fma` and on reassociation being blocked; fast-math
-  silently violates both.
+- **`-ffast-math` must not reach the arithmetic.** DD arithmetic relies on
+  strict IEEE rounding of `fma` and on reassociation being blocked; fast-math
+  silently violates both. The header-inline operators are compiled into
+  consumer code, so `include/multifloats/float64x2.h` enforces strict
+  semantics itself between `MULTIFLOATS_FP_STRICT_BEGIN` and `_END` (pragmas
+  on Clang-family compilers; on GCC a contraction barrier, plus
+  `#pragma GCC optimize` when a fast-math switch is detected). Code inside
+  that region must not call `<cmath>` / `<limits>` wrappers for anything it
+  then tests for NaN or infinity — use `detail::isnan_` and friends and
+  `MULTIFLOATS_MATH`. The library sources get `-fno-fast-math` from CMake and
+  also include `src/fp_strict.hh` first, which pins strict semantics for the
+  whole translation unit by pragma. On Clang-family compilers that header
+  `#error`s under `-ffinite-math-only`: the `nofpclass` attributes it puts on
+  every signature cannot be undone from source.
 - **Hardware FMA is *not* required.** C99 `std::fma` is correctly
   rounded even in software. An early `static_assert(FP_FAST_FMA)` was
   rejected because it would refuse valid conforming builds; the real
-  risk is `-ffast-math`, which is what we guard.
+  risk is `-ffast-math`, which is what we guard against.
 - **`SOVERSION` is derived from `MULTIFLOATS_ABI_VERSION`.**
   The top-level `CMakeLists.txt` greps the constant out of
   `include/multifloats/float64x2.h` at configure time — at the top level, so

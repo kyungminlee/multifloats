@@ -37,8 +37,12 @@ default — Apple Clang lacks `__float128`/libquadmath. See
   Fortran compiler.
 - **One logical fix per commit**, with a message that explains *why* the old
   behavior was wrong (see the existing history for the style).
-- **`-ffast-math` is forbidden** — the header refuses to compile under
-  `__FAST_MATH__` because it collapses the compensated DD arithmetic.
+- **`-ffast-math` must not reach the arithmetic** — it collapses the
+  compensated DD arithmetic. The header guards its inline operators itself
+  (`MULTIFLOATS_FP_STRICT_BEGIN`); new inline code belongs inside that region
+  and must use `detail::isnan_` / `MULTIFLOATS_MATH` rather than `<cmath>`
+  wrappers. A new library source must include `src/fp_strict.hh` before
+  anything else.
 - Run `clang-format` (config in [`.clang-format`](.clang-format)) on C/C++
   changes and keep the generated artifacts in sync (`ctest -R up_to_date`).
 

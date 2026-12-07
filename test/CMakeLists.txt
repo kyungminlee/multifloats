@@ -87,6 +87,15 @@ endif()
 # quadmath oracle in test/unit/fuzz.cc and bench.cc. Not optional on GCC;
 # Clang/icpx don't accept the flag at all (and don't need it — they
 # parse `1.0q` literals natively when __float128 is enabled).
+# The library targets export no compile options, and the tests build as plain
+# consumers — except on Intel, whose default -fp-model=fast makes main() set
+# FTZ/DAZ at startup (subnormal limbs then read as zero inside the library)
+# and relaxes the tests' own reference arithmetic.
+function(mf_test_fp_model name)
+    target_compile_options(${name} PRIVATE
+        $<$<OR:$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>,$<COMPILE_LANG_AND_ID:Fortran,IntelLLVM>>:-fp-model=precise>)
+endfunction()
+
 function(mf_add_cpp_executable name source)
     add_executable(${name} ${source})
     target_compile_options(${name} PRIVATE
@@ -95,12 +104,14 @@ function(mf_add_cpp_executable name source)
     # helpers (multifloats_td.hh) that aren't part of the installed API.
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/src)
     target_link_libraries(${name} PRIVATE multifloats quadmath)
+    mf_test_fp_model(${name})
 endfunction()
 
 function(mf_add_fortran_executable name source)
     cmake_parse_arguments(PARSE_ARGV 2 ARG "" "" "LINK")
     add_executable(${name} ${source})
     target_link_libraries(${name} PRIVATE multifloatsf ${ARG_LINK})
+    mf_test_fp_model(${name})
 endfunction()
 
 # Shared bind(c) mirror of the scalar-DD C ABI (dd_c layout twin +
@@ -139,39 +150,47 @@ if(BUILD_TESTING)
         "diff <($<TARGET_FILE:cpp_fuzz> 2000 0xc0ffee) <($<TARGET_FILE:cpp_fuzz> 2000 0xc0ffee)")
 
     # FP-contraction contract. Two builds of the same probe — one plain, one
-    # explicitly asking for contraction — must agree, because the strict-FP
-    # options multifloats attaches PUBLIC-ly come after the target's own
-    # options on the command line and neutralize the request. Catches the
-    # pinning being dropped or narrowed back to PRIVATE, which no other test
-    # would notice: baseline x86-64 has no FMA to fuse into, so the rest of
-    # the suite passes either way. See test/support/fp_contract_probe.cc.
+    # explicitly asking for contraction — must agree, because float64x2.h
+    # pins the semantics of its inline operators from the source; multifloats
+    # adds no compile option to a consumer. Catches the header's protection
+    # being dropped, which no other test would notice: baseline x86-64 has no
+    # FMA to fuse into, so the rest of the suite passes either way. See
+    # test/support/fp_contract_probe.cc.
     #
-    # Only meaningful when the pinning is actually on, and only when the
-    # compiler understands the flags used to request contraction.
-    if(MULTIFLOATS_PIN_FP_SEMANTICS)
-        include(CheckCXXCompilerFlag)
-        check_cxx_compiler_flag(-ffp-contract=fast MULTIFLOATS_CXX_HAS_FP_CONTRACT)
-        # x86-64 needs FMA enabled before there is anything to contract into;
-        # on AArch64 FMA is in the base ISA and -mfma does not exist.
-        check_cxx_compiler_flag(-mfma MULTIFLOATS_CXX_HAS_MFMA)
-        if(MULTIFLOATS_CXX_HAS_FP_CONTRACT)
+    # Only built when the compiler understands the flags used to request
+    # contraction.
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag(-ffp-contract=fast MULTIFLOATS_CXX_HAS_FP_CONTRACT)
+    # x86-64 needs FMA enabled before there is anything to contract into;
+    # on AArch64 FMA is in the base ISA and -mfma does not exist.
+    check_cxx_compiler_flag(-mfma MULTIFLOATS_CXX_HAS_MFMA)
+    if(MULTIFLOATS_CXX_HAS_FP_CONTRACT)
+        # GCC: the strongest request there is. Clang family: `on`, the
+        # most the header can answer for — an explicit -ffp-contract=fast
+        # makes the LLVM backend fuse regardless of the source pragmas (a
+        # documented limit; see float64x2.h).
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             set(_mf_contract_flags -ffp-contract=fast)
-            if(MULTIFLOATS_CXX_HAS_MFMA)
-                list(APPEND _mf_contract_flags -mfma)
-            endif()
-
-            mf_add_cpp_executable(fp_contract_plain
-                support/fp_contract_probe.cc)
-            mf_add_cpp_executable(fp_contract_contracted
-                support/fp_contract_probe.cc)
-            target_compile_options(fp_contract_contracted
-                PRIVATE ${_mf_contract_flags})
-
-            add_test(NAME fp_contract_pinned
-                COMMAND bash -c
-                "diff <($<TARGET_FILE:fp_contract_plain>) <($<TARGET_FILE:fp_contract_contracted>)")
-            unset(_mf_contract_flags)
+        else()
+            set(_mf_contract_flags -ffp-contract=on)
         endif()
+        if(MULTIFLOATS_CXX_HAS_MFMA)
+            list(APPEND _mf_contract_flags -mfma)
+        endif()
+
+        # Plain add_executable, not mf_add_cpp_executable: these two stand
+        # in for a consumer and must not get the tests' own strict-FP pin.
+        add_executable(fp_contract_plain support/fp_contract_probe.cc)
+        add_executable(fp_contract_contracted support/fp_contract_probe.cc)
+        target_link_libraries(fp_contract_plain PRIVATE multifloats)
+        target_link_libraries(fp_contract_contracted PRIVATE multifloats)
+        target_compile_options(fp_contract_contracted
+            PRIVATE ${_mf_contract_flags})
+
+        add_test(NAME fp_contract_pinned
+            COMMAND bash -c
+            "diff <($<TARGET_FILE:fp_contract_plain>) <($<TARGET_FILE:fp_contract_contracted>)")
+        unset(_mf_contract_flags)
     endif()
 
     # Fortran tests
@@ -220,10 +239,12 @@ if(BUILD_TESTING)
     # fsrc/multifloats.fypp) and are covered by test/integration/abi_equivalence.f90.
     add_library(crosscheck-bindings OBJECT integration/crosscheck_bindings.f90)
     target_link_libraries(crosscheck-bindings PRIVATE multifloatsf c-abi-bindings)
+    mf_test_fp_model(crosscheck-bindings)
     set_target_properties(crosscheck-bindings PROPERTIES
         Fortran_MODULE_DIRECTORY ${CMAKE_BINARY_DIR}/fmod/test)
 
     add_executable(cpp_crosscheck integration/crosscheck.cc)
+    mf_test_fp_model(cpp_crosscheck)
     target_compile_options(cpp_crosscheck PRIVATE
         $<$<CXX_COMPILER_ID:GNU>:-fext-numeric-literals>)
     # test_common.hh lives with the unit tests; crosscheck reuses it.
@@ -316,6 +337,7 @@ if(BUILD_TESTING)
         integration/blas/wgemm.f90
         integration/blas/wtrsm.f90)
     target_link_libraries(blas-multifloat PRIVATE multifloatsf)
+    mf_test_fp_model(blas-multifloat)
 endif()
 
 # =============================================================================
@@ -363,6 +385,7 @@ if(BUILD_MPFR_TESTS AND BUILD_TESTING)
     # source file carries an MPFR oracle in one compile mode and the
     # quadmath-only fast regression gate in the other.
     add_executable(cpp_fuzz_mpfr unit/fuzz.cc)
+    mf_test_fp_model(cpp_fuzz_mpfr)
     target_compile_options(cpp_fuzz_mpfr PRIVATE
         $<$<CXX_COMPILER_ID:GNU>:-fext-numeric-literals>)
     target_compile_definitions(cpp_fuzz_mpfr PRIVATE USE_MPFR)

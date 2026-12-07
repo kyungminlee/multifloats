@@ -76,24 +76,21 @@ find_program(FYPP_EXECUTABLE fypp REQUIRED)
 # surfaces are pinned from one definition.
 include(FloatingPointSemantics)
 
-# ON (default) — attach the strict-FP options PUBLIC-ly, so consumers that
-# compile the header-inline DD operators do so under the same contraction
-# rules as this build and get bit-identical results on any target ISA.
+# ON (default) — compile the library sources (C++ and Fortran) with the
+# strict-FP options: no fast-math, no FMA contraction. The options are
+# PRIVATE to the library targets; nothing is added to a consumer's command
+# line. The header-inline DD operators a consumer compiles pin their own
+# semantics from the source (see float64x2.h), independent of this option.
 #
-# OFF — attach nothing. Accuracy is unaffected either way (both settings
-# land within ~2 DD-eps; contraction is marginally *more* accurate for
-# multiply), so this trades cross-ISA bit-identity for leaving the
-# consumer's own translation units alone: `-ffp-contract=off` applies to a
-# whole TU, not just to our headers, so a consumer whose file mixes our
-# operators with their own FMA-heavy loops pays for it in their code too.
-# Nothing in this project's documented behavior promises cross-ISA
-# bit-identity, so turning this off breaks no published contract.
-#
-# Caveat when OFF: on an FMA-capable target the C++ and Fortran front ends
-# may contract differently, which can perturb the three-way bit-identity
-# that `precision_abi_equivalence` asserts.
+# OFF — attach nothing. The C++ sources still pin themselves by pragma
+# (src/fp_strict.hh), so this mostly matters for the Fortran module, which
+# has no source-level protection: its results then follow whatever
+# CMAKE_Fortran_FLAGS says. On an FMA-capable target the Fortran front end
+# may contract where the C++ kernels do not, which can perturb the three-way
+# bit-identity that `precision_abi_equivalence` asserts, and a fast-math
+# Fortran build is simply wrong.
 option(MULTIFLOATS_PIN_FP_SEMANTICS
-    "Pin strict FP semantics (no contraction) for this build and its consumers" ON)
+    "Compile the library sources under strict FP semantics (no fast-math, no contraction)" ON)
 
 # Optional micro-benchmarks (cpp_bench, fortran_bench, fortran_bench_abi).
 # Not registered as ctests; not installed. Default OFF — opt in with
