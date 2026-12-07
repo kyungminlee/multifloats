@@ -105,9 +105,6 @@
 // semantics of the calling function; on Clang, where the pragmas already
 // cover the call site and several of these builtins are rejected in a
 // constexpr function, the std:: one.
-// The CMake package still exports -ffp-contract=off / -fp-model=precise
-// (cmake/FloatingPointSemantics.cmake) for the consumer's own
-// double-precision code paths that feed these operators.
 #if defined(__clang__)
 #  define MULTIFLOATS_FP_STRICT_BEGIN                                          \
     _Pragma("float_control(push)") _Pragma("float_control(precise, on)")      \
@@ -159,6 +156,12 @@ constexpr std::uint64_t abs_bits_(double const &x) {
 constexpr bool isnan_(double const &x) { return abs_bits_(x) > 0x7ff0000000000000ULL; }
 constexpr bool isinf_(double const &x) { return abs_bits_(x) == 0x7ff0000000000000ULL; }
 constexpr bool isfinite_(double const &x) { return abs_bits_(x) < 0x7ff0000000000000ULL; }
+// True for positive, finite, nonzero x (subnormals included): the range on
+// which sqrt-style refinements are well defined. One unsigned compare; +0
+// wraps to the top of the range, and -0, negatives, +Inf and NaN lie above it.
+constexpr bool is_pos_finite_(double const &x) {
+  return __builtin_bit_cast(std::uint64_t, x) - 1 < 0x7fefffffffffffffULL;
+}
 constexpr bool signbit_(double const &x) {
   return (__builtin_bit_cast(std::uint64_t, x) >> 63) != 0;
 }
@@ -2319,7 +2322,9 @@ inline constexpr float64x2 sqrt(float64x2 const &x) {
   // Bail on 0, -0, negative, NaN, +Inf — the refinement step would compute
   // `inf - inf = NaN` for +Inf and `0 / 0` for 0. Leading-limb sqrt handles
   // every IEEE special case.
-  if (!(x.limbs[0] > 0.0) || !detail::isfinite_(x.limbs[0])) {
+  // The seed c is positive, finite and nonzero exactly when x is, and
+  // testing c also covers a subnormal x that the CPU reads as zero under DAZ.
+  if (!detail::is_pos_finite_(c)) {
     float64x2 r;
     r.limbs[0] = c;
     return r;
@@ -2347,9 +2352,11 @@ inline constexpr float64x2 rsqrt(float64x2 const &x) {
   double c = 1.0 / MULTIFLOATS_MATH(sqrt)(x.limbs[0]);
   // Bail on 0, -0, negative, NaN, +Inf for the same reasons sqrt does:
   // refinement would compute 0/0 or inf−inf otherwise.
-  // The test is on the input, not on c: rsqrt(+Inf) has the finite seed
-  // c = 0, and the refinement would turn it into inf·0 = NaN.
-  if (!(x.limbs[0] > 0.0) || !detail::isfinite_(x.limbs[0])) {
+  // The seed c is positive, finite and nonzero exactly when x is; in
+  // particular rsqrt(+Inf) has c = 0, which must not reach the refinement
+  // (inf·0 = NaN). Testing c rather than x also covers a subnormal x that
+  // the CPU reads as zero under DAZ.
+  if (!detail::is_pos_finite_(c)) {
     float64x2 r;
     r.limbs[0] = c;
     return r;
