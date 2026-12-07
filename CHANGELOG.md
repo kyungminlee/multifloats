@@ -6,6 +6,78 @@ the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Dates are ISO-8601 UTC.
 
+## [Unreleased]
+
+## [0.14.0] — 2026-12-07
+
+Numeric behavior changes in three places: C++ programs that were compiled
+without the FP flags 0.13.0 exported (or with icx/icpx defaults) now get full
+double-double accuracy from the inline operators, `rsqrt(+inf)` returns `+0`,
+and Fortran `sign(x, -0.0)` is correct under ifx. Results for correctly built
+0.13.0 programs are otherwise unchanged. The C ABI is unchanged. The CMake
+targets no longer add compile options to consumers (see Changed).
+
+### Fixed
+
+- **Header-inline arithmetic no longer depends on the consumer's compiler
+  flags.** A C++ program built with icx/icpx at its default `-fp-model=fast`,
+  without the flags the CMake package used to export, silently computed `+ - * /` to
+  plain double precision (~1e-16). The header now pins strict semantics itself
+  on Clang-family compilers. On GCC, an FMA target without
+  `-ffp-contract=off` produced a low limb that differed from the library's by
+  rounding; the header now yields the same bits either way.
+- **`-ffast-math` is no longer a compile error for consumers**, and no longer
+  changes results. Clang-family compilers keep the inline operators strict by
+  pragma. GCC compiles them with the fast-math switches turned back off, which
+  it will not inline into a fast-math caller, so such a build is correct but
+  slower than one without `-ffast-math`. Under `-ffinite-math-only` the
+  operators still handle NaN and infinity; the consumer's own code must not
+  pass them around as plain `double`, as that option promises. On Clang an
+  explicit `-ffp-contract=fast` or `-ffast-math` on an FMA target still
+  changes the low limb by rounding (accuracy is unaffected).
+- `rsqrt(+inf)` returned NaN; it now returns `+0`.
+- **Fortran `sign(x, y)` ignored the sign of a negative-zero `y` when built
+  with ifx**, returning `+|x|`. ifx defaults to `-assume nominus0`, under which
+  the intrinsic `SIGN` the module relied on does not see `-0.0`. The module now
+  reads the sign bit directly, independent of that option.
+
+### Changed
+
+- **The CMake targets no longer put any compile option on consumers.**
+  `-ffp-contract=off` / `-fp-model=precise` were `PUBLIC` on `multifloats` and
+  `multifloatsf` since 0.13.0 and travelled through the installed export set
+  onto every consumer translation unit. They are `PRIVATE` again: the header
+  now protects its own inline operators (see Fixed), so the flags only govern
+  how the library's own sources are compiled. `MULTIFLOATS_PIN_FP_SEMANTICS`
+  accordingly controls the library build only.
+  The `cxx_std_17` compile feature is private as well; the header still needs
+  C++17 and now says so with an `#error` under an older standard.
+- The library targets are compiled with a private `-fno-fast-math` (GCC,
+  Clang, flang), so a `-ffast-math` / `-Ofast` in `CMAKE_<LANG>_FLAGS` no
+  longer reaches the kernels. The library sources additionally pin strict
+  semantics themselves (`src/fp_strict.hh`, included first), so a build that
+  bypasses those flags still produces correct code on GCC, including under
+  `-ffp-contract=fast` on an FMA target. Clang and icpx are covered the same
+  way except for `-ffinite-math-only`, which cannot be undone from source
+  there and is rejected with an `#error`.
+- On Clang and icpx the library sources are now compiled with
+  `-ffp-exception-behavior=strict` (and the matching pragma in
+  `src/fp_strict.hh`; `-fp-speculation=safe` for ifx), so the optimizer cannot
+  speculate a floating-point operation and raise an exception the source
+  would not have. GCC already behaves this way by default. Results and speed
+  are unchanged.
+- `sqrt` and `rsqrt` guard their special cases with a single integer compare.
+  Against 0.13.0 the inline `sqrt` is 10–15% faster on Clang and icpx and
+  about 3–6% slower on GCC; results are unchanged.
+
+### Documentation
+
+- `doc/user/precision.md` notes that a program running with FTZ/DAZ enabled
+  (icx/icpx default `-fp-model=fast`, or a `-ffast-math` link) makes the
+  library treat subnormal limbs as zero; no library-side flag can prevent it.
+- The Fortran module source states the compiler flags it requires when built
+  outside the provided CMake (it cannot pin floating-point semantics itself).
+
 ## [0.13.0] — 2026-12-06
 
 Numeric behavior changes at edge cases only: complex `pow` of a zero base,

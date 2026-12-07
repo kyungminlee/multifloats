@@ -134,7 +134,26 @@ of `Y_n` — so the recurrence does not accumulate above the DD floor. Both
 
 ```{important}
 Every error-free transformation depends on `std::fma` being IEEE-compliant
-(a single multiply-add with one rounding). The header refuses to compile under
-`-ffast-math` / `-funsafe-math-optimizations`, which would silently collapse
-the DD arithmetic to plain double precision.
+(a single multiply-add with one rounding), and on additions not being
+reassociated. The header enforces both for its own inline operators whatever
+the consumer's options are, including `-ffast-math`: with pragmas on
+Clang-family compilers, and on GCC by compiling the operators with the
+fast-math switches turned back off (which costs inlining there, so a GCC
+`-ffast-math` build is slower, not wrong). Under `-ffinite-math-only` the
+*consumer's own* code still must not hand NaN or infinity to the library as a
+plain `double`: the compiler is entitled to assume it never does. The CMake
+package adds no compile options to your targets.
+```
+
+```{note}
+Flush-to-zero (FTZ) and denormals-are-zero (DAZ) are CPU modes of the running
+thread, not compile options of the library, so nothing in multifloats can
+override them. A program built with icx/icpx at its default `-fp-model=fast`,
+or linked with `-ffast-math` on GCC or Clang, switches both on at startup on
+x86. Every operation inside the library then reads a subnormal limb as zero
+and flushes a subnormal result to zero. Normal-range results are unaffected;
+anything that depends on a subnormal is not guaranteed — for example
+`atan2((0, -1e-320), (0, 1e-320))` returns `0` instead of `-π/4`. Build the
+program with `-fp-model=precise` or `-no-ftz` (Intel), or without
+`-ffast-math` at link time, if you need subnormals to count.
 ```

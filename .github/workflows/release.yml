@@ -195,8 +195,7 @@ jobs:
       # they don't compile under clang/icpx on the current CI image.
       # icpx and modern clang *do* support `__float128` (binary-compatible
       # with GCC); enabling test parity would mean apt-installing
-      # `libquadmath-dev` and propagating `-fp-model=precise` to the test
-      # targets — deferred.
+      # `libquadmath-dev` — deferred.
       - name: Build everything (C++ + Fortran + tests)
         if: matrix.compiler == 'gcc'
         run: cmake --build build -j$(nproc)

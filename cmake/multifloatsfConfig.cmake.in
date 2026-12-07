@@ -124,10 +124,12 @@ if(NOT TARGET multifloats::fortran_module)
     # -fp-model=fast, and GCC/flang default to -ffp-contract=fast, which fuses
     # an incidental `a*b + c` into an FMA on any FMA-capable target (AArch64 by
     # default, or under -march/-mcpu) and corrupts the `lo` compensation.
+    # -fno-fast-math cancels a -ffast-math / -Ofast in the consumer's Fortran
+    # flags; it comes first because on flang it resets the contraction mode.
     if(CMAKE_Fortran_COMPILER_ID STREQUAL "IntelLLVM")
       target_compile_options(multifloatsf PRIVATE -fp-model=precise)
     elseif(CMAKE_Fortran_COMPILER_ID MATCHES "GNU|LLVMFlang|Flang")
-      target_compile_options(multifloatsf PRIVATE -ffp-contract=off)
+      target_compile_options(multifloatsf PRIVATE -fno-fast-math -ffp-contract=off)
     endif()
 
     add_library(multifloats::fortran_module ALIAS multifloatsf)

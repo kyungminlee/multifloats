@@ -41,6 +41,10 @@
 // .inc. The one genuine anonymous namespace is the matmul dispatch block
 // further down, which needs internal linkage per variant.
 
+// Must stay the first include: it pins strict IEEE semantics for everything
+// below, standard headers included, whatever the command line says.
+#include "fp_strict.hh"
+
 #include "multifloats.h"
 #include "multifloats_td.hh"
 #include "dd_constants.hh"
