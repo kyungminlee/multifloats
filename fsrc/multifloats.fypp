@@ -88,6 +88,56 @@
 #:set OUT_IDXS = lambda r, d: ', '.join(['i%d' % i for i in range(1, r+1) if i != d])
 #:set DIM_REDUCED_SIZES = lambda r: (', &\n' + ' '*12).join(['merge(size(array,%d),size(array,%d),dim<=%d)' % (j+1,j,j) for j in range(1, r)])
 
+#! The block below is written as Fortran comments on purpose, so that it
+#! survives into the generated .f90 that people may copy into their own build.
+! =====================================================================
+! REQUIRED COMPILER FLAGS -- read this before compiling this file yourself
+! =====================================================================
+!
+! This module must be compiled with strict IEEE floating-point semantics:
+!
+!   gfortran, flang :  -fno-fast-math -ffp-contract=off
+!   ifx             :  -fp-model=precise
+!
+! The project's CMake build applies these flags to this file automatically
+! (cmake/FloatingPointSemantics.cmake, option MULTIFLOATS_PIN_FP_SEMANTICS).
+! They matter only if you compile this source outside that build, or turn
+! that option off.
+!
+! Why. A real64x2 is an unevaluated sum hi + lo of two doubles. Every
+! kernel below recovers the rounding error of a double operation exactly,
+! with sequences such as
+!
+!     s = a + b
+!     e = (a - (s - b)) + (b - (s - a))
+!
+! which are algebraically zero and only meaningful under exact IEEE
+! rounding. A compiler that is allowed to reassociate, or to assume no
+! NaN/Inf, simplifies them away or rearranges them; one that contracts
+! a*b + c into an FMA where the source did not ask for it changes the
+! error term. The result is not a crash or a compile error: the module
+! builds and silently returns values that are correct to about double
+! precision (~1e-16) instead of ~1e-32, and NaN/Inf handling may break.
+!
+! Flags that cause this:
+!   - ifx with no FP flag at all: its default is -fp-model=fast. A plain
+!     `ifx -O2` is enough to break this module.
+!   - -ffast-math, -Ofast, -funsafe-math-optimizations, -fassociative-math,
+!     -ffinite-math-only, -fp-model=fast[=2].
+!   - -ffp-contract=fast on a target with FMA (e.g. -march=native).
+!
+! Unlike the C++ header, this file cannot protect itself: Fortran has no
+! portable in-source way to pin floating-point semantics, so the flags
+! above are the only safeguard.
+!
+! This applies to this file only. Code that merely USEs the module and
+! links the compiled library may be built with any flags, with one caveat:
+! if the *main program* is compiled or linked with fast-math (or with ifx
+! at its default), the startup code sets the CPU's flush-to-zero /
+! denormals-are-zero modes for the whole process, and subnormal limbs are
+! then treated as zero inside the library as well.
+! =====================================================================
+
 module multifloats
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, &
                                               ieee_positive_inf, ieee_negative_inf
