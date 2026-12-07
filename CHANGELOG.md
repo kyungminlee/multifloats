@@ -8,6 +8,15 @@ Dates are ISO-8601 UTC.
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-07
+
+Numeric behavior changes in three places: C++ programs that were compiled
+without the FP flags 0.13.0 exported (or with icx/icpx defaults) now get full
+double-double accuracy from the inline operators, `rsqrt(+inf)` returns `+0`,
+and Fortran `sign(x, -0.0)` is correct under ifx. Results for correctly built
+0.13.0 programs are otherwise unchanged. The C ABI is unchanged. The CMake
+targets no longer add compile options to consumers (see Changed).
+
 ### Fixed
 
 - **Header-inline arithmetic no longer depends on the consumer's compiler
@@ -57,12 +66,17 @@ Dates are ISO-8601 UTC.
   speculate a floating-point operation and raise an exception the source
   would not have. GCC already behaves this way by default. Results and speed
   are unchanged.
+- `sqrt` and `rsqrt` guard their special cases with a single integer compare.
+  Against 0.13.0 the inline `sqrt` is 10–15% faster on Clang and icpx and
+  about 3–6% slower on GCC; results are unchanged.
 
 ### Documentation
 
 - `doc/user/precision.md` notes that a program running with FTZ/DAZ enabled
   (icx/icpx default `-fp-model=fast`, or a `-ffast-math` link) makes the
   library treat subnormal limbs as zero; no library-side flag can prevent it.
+- The Fortran module source states the compiler flags it requires when built
+  outside the provided CMake (it cannot pin floating-point semantics itself).
 
 ## [0.13.0] — 2026-12-06
 
